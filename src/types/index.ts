@@ -57,6 +57,7 @@ export interface Project {
   clips: ClipConfig[];
   created_at: string;
   updated_at: string;
+  project_dir: string;
 }
 
 export type RenderMode = "Fast" | "Accurate";

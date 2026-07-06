@@ -41,6 +41,7 @@ fn get_sidecar_versions() -> Result<serde_json::Value, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             commands::system::get_app_info,
             commands::system::greet,

@@ -14,6 +14,8 @@ pub struct Project {
     pub clips: Vec<ClipConfig>,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub project_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -103,8 +105,9 @@ fn dirs_next_data_dir() -> PathBuf {
 impl Project {
     pub fn new(name: &str, source_url: Option<String>, source_path: Option<String>) -> Self {
         let now = chrono::Utc::now().to_rfc3339();
+        let id = uuid::Uuid::new_v4().to_string();
         Self {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: id.clone(),
             name: name.to_string(),
             source_url,
             source_path,
@@ -114,6 +117,7 @@ impl Project {
             clips: Vec::new(),
             created_at: now.clone(),
             updated_at: now,
+            project_dir: data_dir().join(&id).to_string_lossy().to_string(),
         }
     }
 
@@ -151,8 +155,10 @@ impl Project {
         let path = data_dir().join(project_id).join("project.json");
         let json = std::fs::read_to_string(&path)
             .map_err(|e| format!("Failed to read project {}: {}", project_id, e))?;
-        serde_json::from_str(&json)
-            .map_err(|e| format!("Failed to parse project {}: {}", project_id, e))
+        let mut project: Self = serde_json::from_str(&json)
+            .map_err(|e| format!("Failed to parse project {}: {}", project_id, e))?;
+        project.project_dir = data_dir().join(project_id).to_string_lossy().to_string();
+        Ok(project)
     }
 
     pub fn list_all() -> Result<Vec<Self>, String> {
@@ -167,7 +173,8 @@ impl Project {
             if project_file.exists() {
                 let json = std::fs::read_to_string(&project_file)
                     .map_err(|e| format!("Failed to read {}: {}", project_file.display(), e))?;
-                if let Ok(project) = serde_json::from_str(&json) {
+                if let Ok(mut project) = serde_json::from_str::<Self>(&json) {
+                    project.project_dir = data_dir().join(&project.id).to_string_lossy().to_string();
                     projects.push(project);
                 }
             }

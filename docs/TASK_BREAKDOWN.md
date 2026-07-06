@@ -95,16 +95,16 @@
 
 ### Review & Editing UI
 
-- [ ] 🔴 UI list kandidat klip dengan skor + thumbnail preview
-- [ ] 🔴 Multi-select klip mana yang mau diproses lanjut
-- [ ] 🔴 Video preview player (scrub, play/pause) sebelum render final
+- [x] 🔴 UI list kandidat klip dengan skor + thumbnail preview
+- [x] 🔴 Multi-select klip mana yang mau diproses lanjut
+- [x] 🔴 Video preview player (scrub, play/pause) sebelum render final
 - [ ] 🟡 UI manual override crop area (drag focus box di atas preview)
 - [ ] 🟡 UI edit teks caption hasil auto-transcribe
 
 ### Output
 
-- [ ] 🔴 Halaman hasil render + tombol "Open Folder"/"Reveal in Finder"
-- [ ] 🟡 Notifikasi sistem (native OS notification) saat render selesai
+- [x] 🔴 Halaman hasil render + tombol "Open Folder"/"Reveal in Finder"
+- [x] 🟡 Notifikasi sistem (native OS notification) saat render selesai
 
 **Deliverable M4:** Full user flow end-to-end bisa dilakukan lewat UI, dari input sampai lihat hasil klip.
 
