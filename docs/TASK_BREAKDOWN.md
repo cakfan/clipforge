@@ -16,7 +16,7 @@
 - [x] 🔴 Setup Zustand untuk state management
 - [x] 🔴 Setup struktur folder (frontend `src/`, backend `src-tauri/`)
 - [x] 🟡 Setup ESLint + Rust clippy
-- [ ] 🟡 Setup Prettier
+- [x] 🟡 Setup Prettier
 - [x] 🟡 Setup CI/CD dasar (GitHub Actions: build check per push)
 
 ### IPC Dasar
@@ -27,8 +27,8 @@
 
 ### Sidecar Binary
 
-- [ ] 🔴 Bundling FFmpeg sebagai sidecar per-platform (Win/Mac/Linux) — wrapper sudah ada, binary actual perlu di-download
-- [ ] 🔴 Bundling yt-dlp sebagai sidecar per-platform — wrapper sudah ada, binary actual perlu di-download
+- [x] 🔴 Bundling FFmpeg sebagai sidecar per-platform (Win/Mac/Linux)
+- [x] 🔴 Bundling yt-dlp sebagai sidecar per-platform
 - [x] 🔴 Test spawn subprocess dari Rust (`Command::new`) berhasil jalan lintas OS
 - [x] 🟡 Auto-detect versi sidecar & mekanisme update check saat startup
 
@@ -41,14 +41,14 @@
 ### Download Module
 
 - [x] 🔴 Command `download_video(url)` → panggil yt-dlp, stream progress ke frontend
-- [ ] 🔴 Support input file lokal (skip proses download)
+- [x] 🔴 Support input file lokal (skip proses download)
 - [x] 🔴 Extract/download subtitle otomatis jika tersedia
-- [ ] 🟡 Support cookies file untuk video age-restricted/login-required
+- [x] 🟡 Support cookies file untuk video age-restricted/login-required
 - [x] 🟡 Validasi URL & error handling (video private, region-locked, dll)
 
 ### Transcript & AI Highlight Detection
 
-- [ ] 🔴 Integrasi Whisper API atau whisper.cpp untuk generate transcript (jika belum ada subtitle)
+- [x] 🔴 Integrasi Whisper API untuk generate transcript (jika belum ada subtitle)
 - [x] 🔴 Command `analyze_highlights(transcript)` → kirim ke LLM provider
 - [x] 🔴 Buat prompt template untuk deteksi momen menarik + scoring
 - [x] 🔴 Parse response LLM jadi struktur data (timestamp start/end, skor, alasan)

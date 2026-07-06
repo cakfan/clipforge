@@ -60,3 +60,10 @@ export interface AiConfig {
   api_key: string;
   model?: string;
 }
+
+export interface MediaInfo {
+  duration: number;
+  width: number;
+  height: number;
+  codec: string;
+}

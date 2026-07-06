@@ -34,20 +34,29 @@ pub fn validate_url(url: &str) -> bool {
     trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
         || trimmed.starts_with("www.")
+        || trimmed.starts_with("youtube.com")
+        || trimmed.starts_with("youtu.be")
 }
 
 pub fn download_video(
     url: &str,
     output_path: &str,
     tx: Sender<DownloadProgress>,
+    cookies_path: Option<&str>,
 ) -> Result<(), String> {
+    let mut args: Vec<String> = vec!["--newline".into(), "--progress".into()];
+
+    if let Some(cookies) = cookies_path {
+        args.push("--cookies".into());
+        args.push(cookies.into());
+    }
+
+    args.push("-o".into());
+    args.push(output_path.into());
+    args.push(url.into());
+
     let mut child = Command::new(YT_DLP_BIN)
-        .args([
-            "--newline",
-            "--progress",
-            "-o", output_path,
-            url,
-        ])
+        .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
