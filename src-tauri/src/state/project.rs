@@ -1,3 +1,4 @@
+use crate::state::clip::ClipConfig;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -10,6 +11,7 @@ pub struct Project {
     pub status: ProjectStatus,
     pub transcript: Option<Transcript>,
     pub highlights: Option<Vec<Highlight>>,
+    pub clips: Vec<ClipConfig>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -23,6 +25,8 @@ pub enum ProjectStatus {
     Transcribed,
     Analyzing,
     Analyzed,
+    Rendering,
+    Rendered,
     Ready,
     Error(String),
 }
@@ -37,6 +41,8 @@ impl std::fmt::Display for ProjectStatus {
             ProjectStatus::Transcribed => write!(f, "transcribed"),
             ProjectStatus::Analyzing => write!(f, "analyzing"),
             ProjectStatus::Analyzed => write!(f, "analyzed"),
+            ProjectStatus::Rendering => write!(f, "rendering"),
+            ProjectStatus::Rendered => write!(f, "rendered"),
             ProjectStatus::Ready => write!(f, "ready"),
             ProjectStatus::Error(e) => write!(f, "error: {}", e),
         }
@@ -105,6 +111,7 @@ impl Project {
             status: ProjectStatus::Pending,
             transcript: None,
             highlights: None,
+            clips: Vec::new(),
             created_at: now.clone(),
             updated_at: now,
         }
@@ -124,6 +131,10 @@ impl Project {
 
     pub fn subtitle_path(&self) -> PathBuf {
         self.project_dir().join("subtitle.vtt")
+    }
+
+    pub fn rendered_dir(&self) -> PathBuf {
+        self.project_dir().join("rendered")
     }
 
     pub fn save(&self) -> Result<(), String> {

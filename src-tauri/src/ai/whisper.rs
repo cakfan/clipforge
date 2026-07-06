@@ -1,3 +1,4 @@
+use crate::state::clip::WordTimestamp;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,7 @@ pub struct WhisperSegment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WhisperResult {
     pub segments: Vec<WhisperSegment>,
+    pub words: Vec<WordTimestamp>,
     pub full_text: String,
 }
 
@@ -45,7 +47,8 @@ impl WhisperApiProvider {
         let form = reqwest::multipart::Form::new()
             .part("file", file_part)
             .text("model", "whisper-1")
-            .text("response_format", "verbose_json");
+            .text("response_format", "verbose_json")
+            .text("timestamp_granularities[]", "word");
 
         let response = self
             .client
@@ -87,8 +90,27 @@ impl WhisperApiProvider {
             })
             .unwrap_or_default();
 
+        let words = data["segments"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| s["words"].as_array())
+                    .flatten()
+                    .filter_map(|w| {
+                        Some(WordTimestamp {
+                            word: w["word"].as_str()?.trim().to_string(),
+                            start: w["start"].as_f64()?,
+                            end: w["end"].as_f64()?,
+                            probability: w["probability"].as_f64().unwrap_or(1.0),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
         Ok(WhisperResult {
             segments,
+            words,
             full_text,
         })
     }

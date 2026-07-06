@@ -7,6 +7,9 @@ import type {
   Highlight,
   TranscriptSegment,
   MediaInfo,
+  RenderConfig,
+  DetectConfig,
+  FaceRegion,
 } from "../../types";
 
 export async function getAppInfo(): Promise<AppInfo> {
@@ -95,4 +98,12 @@ export async function analyzeHighlights(
   config: AiConfig
 ): Promise<Highlight[]> {
   return await invoke<Highlight[]>("analyze_highlights", { projectId, config });
+}
+
+export async function renderClip(config: RenderConfig): Promise<string> {
+  return await invoke<string>("render_clip", { config });
+}
+
+export async function detectFaces(config: DetectConfig): Promise<FaceRegion[]> {
+  return await invoke<FaceRegion[]>("detect_faces", { config });
 }

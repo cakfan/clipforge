@@ -27,10 +27,13 @@ fn get_sidecar_versions() -> Result<serde_json::Value, String> {
         .unwrap_or_else(|e| format!("Error: {}", e));
     let ytdlp_version = sidecar::ytdlp::check_version()
         .unwrap_or_else(|e| format!("Error: {}", e));
+    let whisper_version = sidecar::whisper::check_version()
+        .unwrap_or_else(|e| format!("Error: {}", e));
 
     Ok(serde_json::json!({
         "ffmpeg": ffmpeg_version,
         "yt-dlp": ytdlp_version,
+        "whisper": whisper_version,
     }))
 }
 
@@ -53,6 +56,8 @@ pub fn run() {
             commands::project::get_project,
             commands::project::list_projects,
             commands::project::delete_project,
+            commands::render::render_clip,
+            commands::render::detect_faces,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {

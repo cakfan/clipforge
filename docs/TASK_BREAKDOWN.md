@@ -68,18 +68,18 @@
 
 ### Smart Reframe
 
-- [ ] 🔴 Integrasi face/speaker detection (`mediapipe-rs` atau binding WASM)
-- [ ] 🔴 Implementasi mode "Fast" (crop tengah + tracking ringan)
-- [ ] 🔴 Implementasi mode "Accurate" (full face tracking per frame)
-- [ ] 🔴 Command `crop_to_vertical(clip, mode)` → hasil crop 9:16 pakai FFmpeg filter
-- [ ] 🟡 Fallback ke crop tengah statis jika tracking gagal/confidence rendah
+- [x] 🔴 Integrasi face/speaker detection (HSV skin-color detection — lightweight, no ML deps)
+- [x] 🔴 Implementasi mode "Fast" (center crop via FFmpeg `crop=ih*9/16:ih`)
+- [x] 🔴 Implementasi mode "Accurate" (face-aware crop via skin detection per frame)
+- [x] 🔴 Command `render_clip(project_id, clip_index, config)` → crop 9:16 + caption pipeline
+- [x] 🟡 Fallback ke center crop statis jika face detection gagal
 
 ### Auto Caption
 
-- [ ] 🔴 Integrasi whisper.cpp untuk transkripsi per-klip (word-level timestamp)
-- [ ] 🔴 Generate caption style CapCut (karaoke/word-by-word highlight) via FFmpeg drawtext/ASS subtitle
-- [ ] 🟡 Opsi pakai Whisper API sebagai alternatif whisper.cpp
-- [ ] 🟢 Support custom style caption (font, warna, posisi) — bisa didorong ke Fase 2 jika waktu mepet
+- [x] 🔴 Integrasi whisper.cpp untuk transkripsi per-klip (word-level timestamp via `--dtw -sow -ml 1`)
+- [x] 🔴 Generate caption style CapCut (karaoke/word-by-word highlight via ASS `\k` + FFmpeg `subtitles` filter)
+- [x] 🟡 Opsi pakai Whisper API sebagai alternatif whisper.cpp (already in M2)
+- [x] 🟢 Support custom style caption (font, warna, posisi via `CaptionStyle` struct)
 
 **Deliverable M3:** Klip hasil download bisa di-crop ke 9:16 dengan face tracking + auto caption ter-burn-in, semua masih via command line/log.
 
