@@ -1,6 +1,8 @@
+use crate::commands::install;
 use crate::emit_progress;
 use crate::sidecar;
 use crate::state::clip::{FaceRegion, RenderMode, WordTimestamp};
+use crate::state::error::AppError;
 use crate::state::project::{Project, ProjectStatus};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -24,21 +26,38 @@ pub struct DetectConfig {
 pub async fn render_clip(
     app: AppHandle,
     config: RenderConfig,
-) -> Result<String, String> {
-    let mut project = Project::load(&config.project_id)?;
+) -> Result<String, AppError> {
+    install::ensure_sidecar(&app, "ffmpeg").await?;
+
+    let mut project = Project::load(&config.project_id).map_err(AppError::not_found)?;
+
+    if project.status == ProjectStatus::Rendered {
+        if let Some(path) = project.clips.get(config.clip_index).and_then(|c| c.rendered_path.clone()) {
+            if std::path::Path::new(&path).exists() {
+                return Ok(path);
+            }
+        }
+    }
+
     let clip = project
         .clips
         .get(config.clip_index)
-        .ok_or("Clip index out of bounds")?
+        .ok_or_else(|| AppError::validation("Clip index out of bounds"))?
         .clone();
 
-    project.update_status(ProjectStatus::Rendering);
-    project.save()?;
+    let checkpoint = format!("rendering/clip_{}", config.clip_index);
+    let last_step = project.checkpoint_step();
+    let past = |step: &str| -> bool {
+        let target = format!("{}/{}", checkpoint, step);
+        last_step.as_deref().map_or(false, |s| {
+            s.starts_with(&checkpoint) && s >= target.as_str()
+        })
+    };
 
     let project_dir = project.project_dir();
     let rendered_dir = project_dir.join("rendered");
     std::fs::create_dir_all(&rendered_dir)
-        .map_err(|e| format!("Failed to create rendered dir: {}", e))?;
+        .map_err(|e| AppError::sidecar(format!("Failed to create rendered dir: {e}")))?;
 
     let video_path = project
         .source_path
@@ -48,14 +67,24 @@ pub async fn render_clip(
     let temp_crop = rendered_dir.join(format!("clip_{}_crop.mp4", config.clip_index));
     let final_output = rendered_dir.join(format!("clip_{}.mp4", config.clip_index));
 
+    if !past("start") {
+        project.save_checkpoint(ProjectStatus::InProgress(format!("{}/start", checkpoint)))
+            .map_err(|e| AppError::internal(format!("Failed to save checkpoint: {e}")))?;
+    }
+
     emit_progress(&app, "render", 0.0, "Analyzing video...");
 
-    let face_regions = if clip.mode == RenderMode::Accurate {
+    let face_regions = if !past("detect") && clip.mode == RenderMode::Accurate {
         emit_progress(&app, "render", 0.1, "Detecting faces...");
-        match detect_faces_in_clip(&video_path, clip.start, clip.end) {
-            Ok(regions) => regions,
+        match detect_faces_in_clip(&video_path, clip.start, clip.end).await {
+            Ok(regions) => {
+                project.save_checkpoint(ProjectStatus::InProgress(format!("{}/detect", checkpoint)))
+                    .map_err(|e| AppError::internal(format!("Failed to save checkpoint: {e}")))?;
+                regions
+            }
             Err(e) => {
                 emit_progress(&app, "render", 0.1, &format!("Face detection unavailable ({}), using center crop", e));
+                tracing::warn!("Face detection failed for clip {}: {}", config.clip_index, e);
                 Vec::new()
             }
         }
@@ -63,76 +92,130 @@ pub async fn render_clip(
         Vec::new()
     };
 
-    emit_progress(&app, "render", 0.3, "Cropping to vertical...");
-
     let (crop_x, crop_y, crop_w, crop_h) = if face_regions.is_empty() {
         center_crop_region(&video_path)?
     } else {
         compute_face_crop(&face_regions, &video_path)
     };
 
-    sidecar::reframe::crop_to_vertical(
-        &video_path,
-        &temp_crop.to_string_lossy(),
-        clip.start,
-        clip.end,
-        crop_x,
-        crop_y,
-        crop_w,
-        crop_h,
-    )?;
+    if !past("crop") {
+        project.save_checkpoint(ProjectStatus::InProgress(format!("{}/crop", checkpoint)))
+            .map_err(|e| AppError::internal(format!("Failed to save checkpoint: {e}")))?;
 
-    if clip.caption_enabled {
-        emit_progress(&app, "render", 0.5, "Transcribing clip audio...");
-
-        let audio_path = rendered_dir.join(format!("clip_{}.wav", config.clip_index));
-        sidecar::reframe::extract_audio_segment(
+        sidecar::reframe::crop_to_vertical(
+            &video_path,
             &temp_crop.to_string_lossy(),
-            &audio_path.to_string_lossy(),
-            0.0,
-            clip.end - clip.start,
-        )?;
+            clip.start,
+            clip.end,
+            crop_x,
+            crop_y,
+            crop_w,
+            crop_h,
+        )
+        .await
+        .map_err(|e| AppError::sidecar(format!("Cropping failed: {e}")))?;
+    }
 
-        let words = transcribe_for_caption(&app, &audio_path, &rendered_dir, config.clip_index)?;
+    if clip.caption_enabled && (!past("caption") || !final_output.exists()) {
+        let audio_path = rendered_dir.join(format!("clip_{}.wav", config.clip_index));
 
-        if !words.is_empty() {
-            emit_progress(&app, "render", 0.7, "Generating captions...");
+        if !past("transcribe") || !audio_path.exists() {
+            project.save_checkpoint(ProjectStatus::InProgress(format!("{}/transcribe", checkpoint)))
+                .map_err(|e| AppError::internal(format!("Failed to save checkpoint: {e}")))?;
 
-            let ass_path = rendered_dir.join(format!("clip_{}.ass", config.clip_index));
-            let clip_duration = clip.end - clip.start;
+            emit_progress(&app, "render", 0.5, "Transcribing clip audio...");
 
-            sidecar::caption::generate_ass(
-                &words,
-                &clip.caption_style,
-                &ass_path.to_string_lossy(),
-                clip_duration,
-            )?;
-
-            emit_progress(&app, "render", 0.8, "Burning captions...");
-
-            sidecar::caption::burn_captions(
+            sidecar::reframe::extract_audio_segment(
                 &temp_crop.to_string_lossy(),
-                &ass_path.to_string_lossy(),
-                &final_output.to_string_lossy(),
-            )?;
+                &audio_path.to_string_lossy(),
+                0.0,
+                clip.end - clip.start,
+            )
+            .await
+            .map_err(|e| AppError::sidecar(format!("Audio extraction failed: {e}")))?;
 
-            let _ = std::fs::remove_file(&audio_path);
-            let _ = std::fs::remove_file(&ass_path);
+            let words = transcribe_for_caption(&app, &audio_path, &rendered_dir, config.clip_index)?;
+
+            if words.is_empty() {
+                std::fs::rename(&temp_crop, &final_output)
+                    .map_err(|e| AppError::internal(format!("Failed to move crop output: {e}")))?;
+            } else {
+                project.save_checkpoint(ProjectStatus::InProgress(format!("{}/caption", checkpoint)))
+                    .map_err(|e| AppError::internal(format!("Failed to save checkpoint: {e}")))?;
+
+                emit_progress(&app, "render", 0.7, "Generating captions...");
+
+                let ass_path = rendered_dir.join(format!("clip_{}.ass", config.clip_index));
+                let clip_duration = clip.end - clip.start;
+
+                sidecar::caption::generate_ass(
+                    &words,
+                    &clip.caption_style,
+                    &ass_path.to_string_lossy(),
+                    clip_duration,
+                )
+                .map_err(|e| AppError::sidecar(format!("Caption generation failed: {e}")))?;
+
+                emit_progress(&app, "render", 0.8, "Burning captions...");
+
+                sidecar::caption::burn_captions(
+                    &temp_crop.to_string_lossy(),
+                    &ass_path.to_string_lossy(),
+                    &final_output.to_string_lossy(),
+                )
+                .await
+                .map_err(|e| AppError::sidecar(format!("Caption burn failed: {e}")))?;
+
+                let _ = std::fs::remove_file(&audio_path);
+                let _ = std::fs::remove_file(&ass_path);
+            }
         } else {
-            std::fs::rename(&temp_crop, &final_output)
-                .map_err(|e| format!("Failed to move crop output: {}", e))?;
+            let words = transcribe_for_caption(&app, &audio_path, &rendered_dir, config.clip_index)
+                .unwrap_or_default();
+
+            if !words.is_empty() && !past("caption") {
+                project.save_checkpoint(ProjectStatus::InProgress(format!("{}/caption", checkpoint)))
+                    .map_err(|e| AppError::internal(format!("Failed to save checkpoint: {e}")))?;
+
+                emit_progress(&app, "render", 0.7, "Generating captions...");
+
+                let ass_path = rendered_dir.join(format!("clip_{}.ass", config.clip_index));
+                let clip_duration = clip.end - clip.start;
+
+                sidecar::caption::generate_ass(
+                    &words,
+                    &clip.caption_style,
+                    &ass_path.to_string_lossy(),
+                    clip_duration,
+                )
+                .map_err(|e| AppError::sidecar(format!("Caption generation failed: {e}")))?;
+
+                emit_progress(&app, "render", 0.8, "Burning captions...");
+
+                sidecar::caption::burn_captions(
+                    &temp_crop.to_string_lossy(),
+                    &ass_path.to_string_lossy(),
+                    &final_output.to_string_lossy(),
+                )
+                .await
+                .map_err(|e| AppError::sidecar(format!("Caption burn failed: {e}")))?;
+
+                let _ = std::fs::remove_file(&ass_path);
+            }
         }
-    } else {
+    } else if !clip.caption_enabled && !final_output.exists() {
         std::fs::rename(&temp_crop, &final_output)
-            .map_err(|e| format!("Failed to move crop output: {}", e))?;
+            .map_err(|e| AppError::internal(format!("Failed to move crop output: {e}")))?;
     }
 
     project.clips[config.clip_index].rendered_path =
         Some(final_output.to_string_lossy().to_string());
-    project.update_status(ProjectStatus::Rendered);
-    project.save()?;
+    project.save_checkpoint(ProjectStatus::Rendered)
+        .map_err(|e| AppError::internal(format!("Failed to save final checkpoint: {e}")))?;
 
     emit_progress(&app, "render", 1.0, "Render complete");
+
+    tracing::info!("Rendered clip {} for project {}", config.clip_index, config.project_id);
 
     Ok(final_output.to_string_lossy().to_string())
 }
@@ -141,12 +224,14 @@ pub async fn render_clip(
 pub async fn detect_faces(
     app: AppHandle,
     config: DetectConfig,
-) -> Result<Vec<FaceRegion>, String> {
-    let project = Project::load(&config.project_id)?;
+) -> Result<Vec<FaceRegion>, AppError> {
+    install::ensure_sidecar(&app, "ffmpeg").await?;
+
+    let project = Project::load(&config.project_id).map_err(AppError::not_found)?;
     let clip = project
         .clips
         .get(config.clip_index)
-        .ok_or("Clip index out of bounds")?;
+        .ok_or_else(|| AppError::validation("Clip index out of bounds"))?;
 
     let video_path = project
         .source_path
@@ -154,24 +239,26 @@ pub async fn detect_faces(
         .unwrap_or_else(|| project.video_path().to_string_lossy().to_string());
 
     emit_progress(&app, "detect", 0.0, "Detecting faces...");
-    let regions = detect_faces_in_clip(&video_path, clip.start, clip.end)?;
+    let regions = detect_faces_in_clip(&video_path, clip.start, clip.end).await?;
     emit_progress(&app, "detect", 1.0, "Detection complete");
 
     Ok(regions)
 }
 
-fn detect_faces_in_clip(
+async fn detect_faces_in_clip(
     video_path: &str,
     start: f64,
     end: f64,
-) -> Result<Vec<FaceRegion>, String> {
+) -> Result<Vec<FaceRegion>, AppError> {
     let temp_dir = std::env::temp_dir().join("clipforge_faces");
     std::fs::create_dir_all(&temp_dir)
-        .map_err(|e| format!("Failed to create temp dir: {}", e))?;
+        .map_err(|e| AppError::sidecar(format!("Failed to create temp dir: {e}")))?;
 
     let frame_pattern = temp_dir.join("frame_%03d.jpg").to_string_lossy().to_string();
 
-    sidecar::reframe::extract_frames(video_path, &frame_pattern, 1.0, start, end)?;
+    sidecar::reframe::extract_frames(video_path, &frame_pattern, 1.0, start, end)
+        .await
+        .map_err(|e| AppError::sidecar(format!("Frame extraction failed: {e}")))?;
 
     let mut all_regions = Vec::new();
     let mut frame_idx = 1;
@@ -201,12 +288,13 @@ fn detect_faces_in_clip(
     Ok(top)
 }
 
-fn center_crop_region(video_path: &str) -> Result<(u32, u32, u32, u32), String> {
-    let info = sidecar::ffmpeg::get_media_info(video_path)?;
+fn center_crop_region(video_path: &str) -> Result<(u32, u32, u32, u32), AppError> {
+    let info = sidecar::ffmpeg::get_media_info(video_path)
+        .map_err(|e| AppError::sidecar(format!("Failed to get media info: {e}")))?;
     let target_ratio = 9.0 / 16.0;
 
     if info.width == 0 || info.height == 0 {
-        return Err("Could not determine video dimensions".to_string());
+        return Err(AppError::validation("Could not determine video dimensions"));
     }
 
     if info.height as f64 * target_ratio <= info.width as f64 {
@@ -255,14 +343,14 @@ fn transcribe_for_caption(
     audio_path: &PathBuf,
     rendered_dir: &PathBuf,
     clip_index: usize,
-) -> Result<Vec<WordTimestamp>, String> {
+) -> Result<Vec<WordTimestamp>, AppError> {
     let models_dir = PathBuf::from(
         std::env::var("CLIPFORGE_DATA_DIR")
             .unwrap_or_else(|_| {
                 dirs_data_dir().to_string_lossy().to_string()
             }),
     ).join("models");
-    let model_path = models_dir.join("ggml-base.en-q5_1.bin");
+    let model_path = models_dir.join("ggml-base-q5_1.bin");
 
     let output_base = rendered_dir
         .join(format!("clip_{}_transcript", clip_index))
@@ -271,14 +359,21 @@ fn transcribe_for_caption(
 
     if model_path.exists() {
         emit_progress(app, "render", 0.5, "Transcribing with whisper.cpp...");
-        sidecar::whisper::transcribe(
+        let json_path = sidecar::whisper::transcribe(
             &model_path.to_string_lossy(),
             &audio_path.to_string_lossy(),
             &output_base,
+            None,
+            None,
         )
+        .map_err(|e| AppError::sidecar(format!("whisper.cpp transcription failed: {e}")))?;
+        let json_content = std::fs::read_to_string(&json_path)
+            .map_err(|e| AppError::internal(format!("Failed to read whisper output: {e}")))?;
+        sidecar::whisper::parse_whisper_json(&json_content)
+            .map_err(|e| AppError::internal(format!("Failed to parse whisper output: {e}")))
     } else {
         emit_progress(app, "render", 0.5, "whisper.cpp model not found, using whisper API fallback...");
-        Err("whisper.cpp model not available".to_string())
+        Err(AppError::sidecar("whisper.cpp model not available"))
     }
 }
 

@@ -1,21 +1,33 @@
+import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   Film,
   LayoutDashboard,
+  Settings,
   Menu,
   ChevronLeft,
+  Cpu,
 } from "lucide-react";
 import { useProjectStore } from "../stores/projectStore";
 import { useUiStore } from "../stores/uiStore";
+import { getGpuInfo } from "../lib/api";
+import QueuePanel from "./QueuePanel";
+import type { GpuInfo } from "../types";
 
 const navItems = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/settings", label: "Settings", icon: Settings },
 ];
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const { sidebarOpen, toggleSidebar } = useUiStore();
   const projects = useProjectStore((s) => s.projects);
   const location = useLocation();
+  const [gpuInfo, setGpuInfo] = useState<GpuInfo | null>(null);
+
+  useEffect(() => {
+    getGpuInfo().then(setGpuInfo).catch(() => {});
+  }, []);
 
   const currentProjectId = location.pathname.split("/")[2];
   const currentProject = projects.find((p) => p.id === currentProjectId);
@@ -65,7 +77,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 <p className="text-[10px] text-zinc-500 mt-0.5">
                   {typeof currentProject.status === "string"
                     ? currentProject.status
-                    : "Error"}
+                    : "InProgress" in currentProject.status
+                      ? currentProject.status.InProgress
+                      : "Error"}
                 </p>
               </div>
             </>
@@ -92,6 +106,22 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </span>
             </div>
           )}
+          <div className="ml-auto flex items-center gap-2">
+            {gpuInfo && (
+              <div
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-medium"
+                title={`Encoder: ${gpuInfo.label}`}
+              >
+                <Cpu className={`w-3 h-3 ${gpuInfo.available ? "text-green-400" : "text-zinc-500"}`} />
+                <span className={gpuInfo.available ? "text-green-400" : "text-zinc-500"}>
+                  {gpuInfo.available ? gpuInfo.label : "CPU"}
+                </span>
+              </div>
+            )}
+            <div className="relative">
+              <QueuePanel />
+            </div>
+          </div>
         </header>
 
         <main className="flex-1 overflow-y-auto p-6">{children}</main>

@@ -5,8 +5,8 @@ import {
   FileVideo,
   ListVideo,
   Globe,
-  LogIn,
   Video,
+  Trash2,
 } from "lucide-react";
 import {
   getAppInfo,
@@ -14,12 +14,15 @@ import {
   createProject,
   listProjects,
   getProject,
+  deleteProject,
   startDownload,
   addLocalFile,
+  getVideoInfo,
 } from "../lib/api";
 import { useProjectStore } from "../stores/projectStore";
 import StatusBadge from "../components/StatusBadge";
 import ProgressBar from "../components/ProgressBar";
+import ErrorAlert from "../components/ErrorAlert";
 import type { AppInfo, SidecarVersions, Project } from "../types";
 
 export default function Dashboard() {
@@ -30,7 +33,7 @@ export default function Dashboard() {
   const [localPath, setLocalPath] = useState("");
   const [cookiesPath, setCookiesPath] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const { projects, progress, setProjects, setProgress } = useProjectStore();
 
   useEffect(() => {
@@ -45,7 +48,7 @@ export default function Dashboard() {
         setSidecarVersions(versions);
         setProjects(projs);
       } catch (err) {
-        setError(String(err));
+        setError(err);
       }
     }
     init();
@@ -67,8 +70,11 @@ export default function Dashboard() {
     setError(null);
     setLoading(true);
     try {
+      const info = await getVideoInfo(url);
+      const title = (info.title as string) || new URL(url).hostname;
+
       const project = await createProject(
-        new URL(url).hostname + " - " + new Date().toLocaleDateString(),
+        title,
         url,
       );
       setProjects(await listProjects());
@@ -77,8 +83,19 @@ export default function Dashboard() {
       useProjectStore.getState().updateProject(updated);
       navigate(`/project/${project.id}`);
     } catch (err) {
-      setError(String(err));
+      setError(err);
       setLoading(false);
+    }
+  }
+
+  async function handleDeleteProject(e: React.MouseEvent, projectId: string) {
+    e.stopPropagation();
+    if (!window.confirm("Delete this project? This cannot be undone.")) return;
+    try {
+      await deleteProject(projectId);
+      setProjects(await listProjects());
+    } catch (err) {
+      setError(err);
     }
   }
 
@@ -98,7 +115,7 @@ export default function Dashboard() {
       useProjectStore.getState().updateProject(updated);
       navigate(`/project/${project.id}`);
     } catch (err) {
-      setError(String(err));
+      setError(err);
       setLoading(false);
     }
   }
@@ -147,11 +164,8 @@ export default function Dashboard() {
         )}
       </div>
 
-      {error && (
-        <div className="bg-red-900/40 border border-red-800/50 rounded-lg p-3 text-sm text-red-300 flex items-start gap-2">
-          <LogIn className="w-4 h-4 mt-0.5 shrink-0 text-red-400" />
-          {error}
-        </div>
+      {!!error && (
+        <ErrorAlert error={error} onDismiss={() => setError(null)} />
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -238,6 +252,13 @@ export default function Dashboard() {
                     </span>
                   )}
                   <StatusBadge status={p.status} />
+                  <button
+                    onClick={(e) => handleDeleteProject(e, p.id)}
+                    className="p-1.5 text-zinc-600 hover:text-red-400 hover:bg-red-900/20 rounded transition-colors"
+                    title="Delete project"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             ))}

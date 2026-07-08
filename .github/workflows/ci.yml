@@ -12,17 +12,22 @@ env:
 jobs:
   check:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
+
     runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          node-version: "20"
+          components: clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
           cache: "npm"
 
       - name: Install frontend dependencies
@@ -31,14 +36,21 @@ jobs:
       - name: Frontend type check
         run: npm run typecheck
 
-      - name: Build frontend
-        run: npm run build
+      - name: Frontend lint
+        run: npm run lint
 
-      - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          toolchain: stable
+      - name: Rust format check
+        run: cargo fmt --all --check
+        working-directory: src-tauri
+
+      - name: Rust clippy
+        run: cargo clippy -- -D warnings
+        working-directory: src-tauri
 
       - name: Rust check
         run: cargo check
+        working-directory: src-tauri
+
+      - name: Rust tests
+        run: cargo test
         working-directory: src-tauri

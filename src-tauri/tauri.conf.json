@@ -14,16 +14,26 @@
       {
         "title": "ClipForge",
         "width": 1200,
-        "height": 800
+        "height": 800,
+        "minWidth": 900,
+        "minHeight": 600
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' ipc: http://ipc.localhost; media-src 'self' asset: http://asset.localhost https: http:; img-src 'self' asset: http://asset.localhost https: http:; style-src 'self' 'unsafe-inline' https:; script-src 'self' 'unsafe-inline' https: http://localhost:1420; connect-src 'self' ipc: http://ipc.localhost https: http:; font-src 'self' https:",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPDATA/**",
+          "$RESOURCE/**",
+          "$HOME/**"
+        ]
+      }
     }
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["msi", "nsis"],
     "externalBin": [
       "binaries/ffmpeg",
       "binaries/yt-dlp",
@@ -35,6 +45,14 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "wix": {
+        "language": "en-US"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }

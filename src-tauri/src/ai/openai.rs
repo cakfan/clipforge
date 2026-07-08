@@ -1,10 +1,11 @@
-use super::provider::{AiProvider, Highlight, HighlightRequest, build_highlight_prompt};
+use super::provider::{AiProvider, Highlight, HighlightRequest, build_highlight_prompt, parse_highlight_json};
 use reqwest::Client;
 
 pub struct OpenAIProvider {
     client: Client,
     api_key: String,
     model: String,
+    base_url: String,
 }
 
 impl OpenAIProvider {
@@ -13,11 +14,17 @@ impl OpenAIProvider {
             client: Client::new(),
             api_key,
             model: "gpt-4o-mini".to_string(),
+            base_url: "https://api.openai.com/v1".to_string(),
         }
     }
 
     pub fn with_model(mut self, model: String) -> Self {
         self.model = model;
+        self
+    }
+
+    pub fn with_base_url(mut self, url: String) -> Self {
+        self.base_url = url;
         self
     }
 }
@@ -36,7 +43,7 @@ impl AiProvider for OpenAIProvider {
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are an expert video editor. Respond only with valid JSON."
+                    "content": "You are an expert video editor. Your response must be ONLY a valid JSON array matching the requested format. Do NOT include any thinking, explanation, markdown formatting, or code blocks. ONLY the raw JSON array."
                 },
                 {
                     "role": "user",
@@ -44,23 +51,24 @@ impl AiProvider for OpenAIProvider {
                 }
             ],
             "temperature": 0.3,
-            "max_tokens": 2000,
+            "max_tokens": 4000,
         });
 
+        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
         let response = self
             .client
-            .post("https://api.openai.com/v1/chat/completions")
+            .post(&url)
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
             .json(&body)
             .send()
             .await
-            .map_err(|e| format!("OpenAI API request failed: {}", e))?;
+            .map_err(|e| format!("API request failed: {}", e))?;
 
         if !response.status().is_success() {
             let status = response.status();
             let text = response.text().await.unwrap_or_default();
-            return Err(format!("OpenAI API error ({}): {}", status, text));
+            return Err(format!("API error ({}): {}", status, text));
         }
 
         let data: serde_json::Value = response
@@ -73,15 +81,7 @@ impl AiProvider for OpenAIProvider {
             .ok_or("No content in OpenAI response")?
             .to_string();
 
-        let cleaned = content
-            .trim()
-            .trim_start_matches("```json")
-            .trim_start_matches("```")
-            .trim_end_matches("```")
-            .trim();
-
-        let highlights: Vec<Highlight> = serde_json::from_str(cleaned)
-            .map_err(|e| format!("Failed to parse highlights from AI response: {}. Raw: {}", e, cleaned))?;
+        let highlights: Vec<Highlight> = parse_highlight_json(&content)?;
 
         Ok(highlights)
     }

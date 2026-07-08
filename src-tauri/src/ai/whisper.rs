@@ -19,6 +19,8 @@ pub struct WhisperResult {
 pub struct WhisperApiProvider {
     client: Client,
     api_key: String,
+    base_url: String,
+    model: String,
 }
 
 impl WhisperApiProvider {
@@ -26,7 +28,19 @@ impl WhisperApiProvider {
         Self {
             client: Client::new(),
             api_key,
+            base_url: "https://api.openai.com/v1".into(),
+            model: "whisper-1".into(),
         }
+    }
+
+    pub fn with_base_url(mut self, base_url: String) -> Self {
+        self.base_url = base_url;
+        self
+    }
+
+    pub fn with_model(mut self, model: String) -> Self {
+        self.model = model;
+        self
     }
 
     pub async fn transcribe(&self, audio_path: &str) -> Result<WhisperResult, String> {
@@ -39,20 +53,21 @@ impl WhisperApiProvider {
             .and_then(|n| n.to_str())
             .unwrap_or("audio.mp4");
 
+        let mime = if filename.ends_with(".wav") { "audio/wav" } else { "audio/mp4" };
         let file_part = reqwest::multipart::Part::bytes(audio_bytes)
             .file_name(filename.to_string())
-            .mime_str("audio/mp4")
+            .mime_str(mime)
             .map_err(|e| format!("Mime error: {}", e))?;
 
         let form = reqwest::multipart::Form::new()
             .part("file", file_part)
-            .text("model", "whisper-1")
-            .text("response_format", "verbose_json")
-            .text("timestamp_granularities[]", "word");
+            .text("model", self.model.clone())
+            .text("response_format", "verbose_json");
 
+        let url = format!("{}/audio/transcriptions", self.base_url.trim_end_matches('/'));
         let response = self
             .client
-            .post("https://api.openai.com/v1/audio/transcriptions")
+            .post(&url)
             .header("Authorization", format!("Bearer {}", self.api_key))
             .multipart(form)
             .send()

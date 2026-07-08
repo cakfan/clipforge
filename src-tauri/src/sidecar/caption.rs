@@ -1,8 +1,11 @@
+use crate::sidecar::ffmpeg::ffmpeg_path;
+use crate::sidecar::gpu;
+use crate::sidecar::spawn;
 use crate::state::clip::{CaptionStyle, WordTimestamp};
 use std::path::Path;
-use std::process::Command;
+use std::time::Duration;
 
-const FFMPEG_BIN: &str = "ffmpeg";
+const CAPTION_TIMEOUT: Duration = Duration::from_secs(300);
 
 fn escape_ass_text(text: &str) -> String {
     text.replace('{', "\\{")
@@ -54,7 +57,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         let m = ((secs % 3600.0) / 60.0) as u64;
         let s = (secs % 60.0) as u64;
         let cs = ((secs - secs.floor()) * 100.0) as u64;
-        format!("{:01}:{:02}:{:02}.{:02}", h, m, s, cs)
+        format!("{h:01}:{m:02}:{s:02}.{cs:02}")
     };
 
     let mut events = String::new();
@@ -65,8 +68,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     for word in words {
         let word_duration = word.end - word.start;
         if line_duration + word_duration > 4.0 || word.start - line_start > 5.0 {
-            if !line_words.is_empty() {
-                let line_end = line_words.last().unwrap().end;
+            if let Some(last) = line_words.last() {
+                let line_end = last.end;
                 let line_text = build_karaoke_line(&line_words);
                 events.push_str(&format!(
                     "Comment: 0,{},{},Default,,0,0,0,,{}\n",
@@ -83,8 +86,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         line_duration += word_duration;
     }
 
-    if !line_words.is_empty() {
-        let line_end = line_words.last().unwrap().end;
+    if let Some(last) = line_words.last() {
+        let line_end = last.end;
         let line_text = build_karaoke_line(&line_words);
         events.push_str(&format!(
             "Comment: 0,{},{},Default,,0,0,0,,{}\n",
@@ -94,9 +97,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         ));
     }
 
-    let content = format!("{}\n{}", header, events);
+    let content = format!("{header}\n{events}");
     std::fs::write(output_path, &content)
-        .map_err(|e| format!("Failed to write ASS file: {}", e))?;
+        .map_err(|e| format!("Failed to write ASS file: {e}"))?;
 
     Ok(())
 }
@@ -107,13 +110,13 @@ fn build_karaoke_line(words: &[&WordTimestamp]) -> String {
     for w in words.iter() {
         let word_dur_cs = ((w.end - w.start).max(0.01) * 100.0) as u64;
         let word_text = escape_ass_text(&w.word);
-        karaoke.push_str(&format!("{{\\k{}}}{} ", word_dur_cs, word_text));
+        karaoke.push_str(&format!("{{\\k{word_dur_cs}}}{word_text} "));
     }
 
     karaoke.trim_end().to_string()
 }
 
-pub fn burn_captions(
+pub async fn burn_captions(
     input: &str,
     ass_path: &str,
     output: &str,
@@ -124,23 +127,26 @@ pub fn burn_captions(
         .to_string_lossy()
         .to_string();
 
-    let result = Command::new(FFMPEG_BIN)
-        .args([
-            "-i",
-            input,
-            "-vf",
-            &format!("subtitles='{}':fontsdir='{}'", ass_path, ass_dir),
-            "-c:a",
-            "copy",
-            "-y",
-            output,
-        ])
-        .output()
-        .map_err(|e| format!("Failed to spawn ffmpeg for caption burn: {}", e))?;
+    let gpu_info = gpu::detect_gpu();
+    let encoder_args = gpu::video_encoder_args(&gpu_info);
+
+    let mut args: Vec<String> = vec![
+        "-i".into(),
+        input.into(),
+        "-vf".into(),
+        format!("subtitles='{ass_path}':fontsdir='{ass_dir}'"),
+    ];
+
+    args.extend(encoder_args);
+    args.extend(["-c:a".into(), "copy".into(), "-y".into(), output.into()]);
+
+    let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+
+    let result = spawn::run_with_timeout(&ffmpeg_path(), &args_refs, CAPTION_TIMEOUT).await?;
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        return Err(format!("FFmpeg caption burn failed: {}", stderr));
+        return Err(format!("FFmpeg caption burn failed: {stderr}"));
     }
 
     Ok(())

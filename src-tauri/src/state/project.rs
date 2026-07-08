@@ -30,6 +30,7 @@ pub enum ProjectStatus {
     Rendering,
     Rendered,
     Ready,
+    InProgress(String),
     Error(String),
 }
 
@@ -46,6 +47,7 @@ impl std::fmt::Display for ProjectStatus {
             ProjectStatus::Rendering => write!(f, "rendering"),
             ProjectStatus::Rendered => write!(f, "rendered"),
             ProjectStatus::Ready => write!(f, "ready"),
+            ProjectStatus::InProgress(s) => write!(f, "in_progress: {}", s),
             ProjectStatus::Error(e) => write!(f, "error: {}", e),
         }
     }
@@ -185,5 +187,167 @@ impl Project {
     pub fn update_status(&mut self, status: ProjectStatus) {
         self.status = status;
         self.updated_at = chrono::Utc::now().to_rfc3339();
+    }
+
+    pub fn save_for_test(&self, path: &std::path::Path) -> Result<(), String> {
+        let content = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("Failed to serialize project: {e}"))?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create dir: {e}"))?;
+        }
+        std::fs::write(path, &content)
+            .map_err(|e| format!("Failed to write project: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_from_path(path: &std::path::Path) -> Result<Self, String> {
+        let content = std::fs::read_to_string(path)
+            .map_err(|e| format!("Failed to read project: {e}"))?;
+        serde_json::from_str(&content).map_err(|e| format!("Failed to parse project: {e}"))
+    }
+
+    pub fn save_checkpoint(&mut self, status: ProjectStatus) -> Result<(), String> {
+        self.update_status(status);
+        self.save()
+    }
+
+    pub fn is_incomplete(&self) -> bool {
+        matches!(
+            self.status,
+            ProjectStatus::Downloading
+                | ProjectStatus::Transcribing
+                | ProjectStatus::Analyzing
+                | ProjectStatus::Rendering
+                | ProjectStatus::InProgress(_)
+        )
+    }
+
+    pub fn checkpoint_step(&self) -> Option<String> {
+        match &self.status {
+            ProjectStatus::InProgress(step) => Some(step.clone()),
+            ProjectStatus::Downloading => Some("downloading".into()),
+            ProjectStatus::Transcribing => Some("transcribing".into()),
+            ProjectStatus::Analyzing => Some("analyzing".into()),
+            ProjectStatus::Rendering => Some("rendering".into()),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_create_project() {
+        let project = Project::new("Test", Some("https://youtube.com/test".into()), None);
+        assert_eq!(project.name, "Test");
+        assert_eq!(project.status, ProjectStatus::Pending);
+        assert!(project.source_url.is_some());
+        assert!(project.source_path.is_none());
+    }
+
+    #[test]
+    fn test_project_default_status() {
+        let project = Project::new("Test", None, None);
+        assert_eq!(project.status, ProjectStatus::Pending);
+    }
+
+    #[test]
+    fn test_save_checkpoint_updates_status() {
+        let mut project = Project::new("Test", None, None);
+        let _ = project.save_checkpoint(ProjectStatus::Downloaded);
+        assert_eq!(project.status, ProjectStatus::Downloaded);
+    }
+
+    #[test]
+    fn test_incomplete_downloading() {
+        let mut project = Project::new("Test", None, None);
+        project.status = ProjectStatus::Downloading;
+        assert!(project.is_incomplete());
+    }
+
+    #[test]
+    fn test_incomplete_in_progress() {
+        let mut project = Project::new("Test", None, None);
+        project.status = ProjectStatus::InProgress("rendering".into());
+        assert!(project.is_incomplete());
+    }
+
+    #[test]
+    fn test_not_incomplete_when_rendered() {
+        let mut project = Project::new("Test", None, None);
+        project.status = ProjectStatus::Rendered;
+        assert!(!project.is_incomplete());
+    }
+
+    #[test]
+    fn test_checkpoint_step_returns_step() {
+        let mut project = Project::new("Test", None, None);
+        project.status = ProjectStatus::InProgress("rendering/clip_0/crop".into());
+        assert_eq!(project.checkpoint_step(), Some("rendering/clip_0/crop".into()));
+    }
+
+    #[test]
+    fn test_checkpoint_step_downloading() {
+        let mut project = Project::new("Test", None, None);
+        project.status = ProjectStatus::Downloading;
+        assert_eq!(project.checkpoint_step(), Some("downloading".into()));
+    }
+
+    #[test]
+    fn test_checkpoint_step_none_for_complete() {
+        let mut project = Project::new("Test", None, None);
+        project.status = ProjectStatus::Rendered;
+        assert_eq!(project.checkpoint_step(), None);
+    }
+
+    #[test]
+    fn test_save_load_roundtrip() {
+        let dir = std::env::temp_dir().join("clipforge_test").join("roundtrip");
+        let path = dir.join("project.json");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut project = Project::new("Roundtrip", Some("https://example.com/video".into()), None);
+        project.status = ProjectStatus::Downloaded;
+
+        project.save_for_test(&path).unwrap();
+        let loaded = Project::load_from_path(&path).unwrap();
+
+        assert_eq!(loaded.id, project.id);
+        assert_eq!(loaded.name, "Roundtrip");
+        assert_eq!(loaded.status, ProjectStatus::Downloaded);
+        assert_eq!(loaded.source_url, Some("https://example.com/video".into()));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_save_load_with_transcript() {
+        let dir = std::env::temp_dir().join("clipforge_test").join("transcript");
+        let path = dir.join("project.json");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut project = Project::new("Transcript", None, None);
+        project.transcript = Some(Transcript {
+            segments: vec![TranscriptSegment {
+                start: 0.0,
+                end: 1.0,
+                text: "Hello world".into(),
+            }],
+            source: "whisper-api".into(),
+        });
+
+        project.save_for_test(&path).unwrap();
+        let loaded = Project::load_from_path(&path).unwrap();
+
+        assert!(loaded.transcript.is_some());
+        let t = loaded.transcript.unwrap();
+        assert_eq!(t.segments.len(), 1);
+        assert_eq!(t.segments[0].text, "Hello world");
+        assert_eq!(t.source, "whisper-api");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -82,6 +82,36 @@ pub fn detect_faces_in_frame(frame_path: &str) -> Result<Vec<FaceRegion>, String
     Ok(regions)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compute_crop_empty_regions() {
+        let (x, y, w, h) = super::compute_crop_region(&[], 1920, 1080);
+        let expected_w = (1080.0 * 9.0 / 16.0) as u32;
+        assert_eq!(y, 0);
+        assert_eq!(h, 1080);
+        assert_eq!(w, expected_w);
+        assert_eq!(x, (1920 - expected_w) / 2);
+    }
+
+    #[test]
+    fn test_compute_crop_with_faces() {
+        let regions = vec![FaceRegion {
+            x_center: 0.5,
+            y_center: 0.5,
+            width: 0.3,
+            height: 0.4,
+            confidence: 0.9,
+        }];
+        let (_x, y, w, h) = super::compute_crop_region(&regions, 1920, 1080);
+        assert_eq!(y, 0);
+        assert_eq!(h, 1080);
+        assert!(w > 0);
+    }
+}
+
 pub fn compute_crop_region(
     regions: &[FaceRegion],
     frame_width: u32,

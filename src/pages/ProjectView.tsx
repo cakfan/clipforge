@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   ArrowRight,
@@ -10,12 +10,27 @@ import {
   ChevronDown,
   ChevronUp,
   CheckCircle2,
+  Lock,
+  X,
+  RefreshCw,
 } from "lucide-react";
-import { getProject, transcribeWithWhisper, analyzeHighlights } from "../lib/api";
+import {
+  getProject,
+  transcribeWithWhisper,
+  analyzeHighlights,
+  listModels,
+  saveApiKey,
+  hasApiKey,
+  deleteApiKey,
+  getVideoUrl,
+} from "../lib/api";
 import { useProjectStore } from "../stores/projectStore";
 import ProgressBar from "../components/ProgressBar";
+import ProgressLog from "../components/ProgressLog";
+import type { LogEntry } from "../components/ProgressLog";
 import StatusBadge from "../components/StatusBadge";
 import EmptyState from "../components/EmptyState";
+import ErrorAlert from "../components/ErrorAlert";
 import type { Highlight } from "../types";
 
 const STEPS = [
@@ -36,46 +51,141 @@ export default function ProjectView() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { currentProject, setCurrentProject, progress } = useProjectStore();
-  const [whisperKey, setWhisperKey] = useState("");
-  const [openaiKey, setOpenaiKey] = useState("");
+  const [providerKey, setProviderKey] = useState("");
+  const [providerSaved, setProviderSaved] = useState<Record<string, boolean>>({});
+  const [selectedProvider, setSelectedProvider] = useState("openai");
   const [transcriptOpen, setTranscriptOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [models, setModels] = useState<Record<string, Array<{ id: string; is_free: boolean }>>>({});
+  const [selectedModel, setSelectedModel] = useState<Record<string, string>>({});
+  const [modelsLoading, setModelsLoading] = useState<Record<string, boolean>>({});
+  const [modelError, setModelError] = useState<Record<string, string>>({});
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [logOpen, setLogOpen] = useState(false);
+  const t0 = useRef(Date.now());
+
+  useEffect(() => {
+    if (!progress) {
+      t0.current = Date.now();
+      return;
+    }
+    if (progress.stage !== "transcribe") return;
+    const elapsed = ((Date.now() - t0.current) / 1000).toFixed(1);
+    const sec = String(Math.floor(Number(elapsed))).padStart(2, "0");
+    setLogs((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1].message === progress.message) return prev;
+      return [...prev, { time: `00:${sec}`, message: progress.message }];
+    });
+    if (progress.progress >= 1) {
+      setLogs((prev) => {
+        if (prev.length > 0 && prev[prev.length - 1].message === "Done") return prev;
+        return [...prev, { time: `00:${sec}`, message: "Done" }];
+      });
+    }
+  }, [progress]);
 
   useEffect(() => {
     if (id) {
-      getProject(id).then(setCurrentProject).catch((e) => setError(String(e)));
+      getProject(id).then(setCurrentProject).catch((e) => setError(e));
     }
   }, [id]);
 
-  const statusStr =
-    currentProject && (typeof currentProject.status === "string"
-      ? currentProject.status
-      : "Error");
+  useEffect(() => {
+    async function checkKeys() {
+      const saved: Record<string, boolean> = {};
+      for (const p of ["openai", "gemini", "openrouter"]) {
+        saved[p] = await hasApiKey(p).catch(() => false);
+      }
+      setProviderSaved(saved);
+      if (saved.openai) setSelectedProvider("openai");
+      else if (saved.gemini) setSelectedProvider("gemini");
+      else if (saved.openrouter) setSelectedProvider("openrouter");
+    }
+    checkKeys();
+  }, []);
+
+  useEffect(() => {
+    if (!providerSaved[selectedProvider]) return;
+    if (models[selectedProvider] && models[selectedProvider].length > 0) return;
+    setModelsLoading((prev) => ({ ...prev, [selectedProvider]: true }));
+    listModels(selectedProvider)
+      .then((list) => {
+        setModels((prev) => ({ ...prev, [selectedProvider]: list }));
+        setModelError((prev) => ({ ...prev, [selectedProvider]: "" }));
+        if (list.length > 0 && !selectedModel[selectedProvider]) {
+          const firstReliable = list.find((m) => !m.id.includes(":free")) ?? list[0];
+          setSelectedModel((prev) => ({ ...prev, [selectedProvider]: firstReliable.id }));
+        }
+      })
+      .catch((e: unknown) => {
+        setModels((prev) => ({ ...prev, [selectedProvider]: [] }));
+        setModelError((prev) => ({ ...prev, [selectedProvider]: String(e) }));
+      })
+      .finally(() => {
+        setModelsLoading((prev) => ({ ...prev, [selectedProvider]: false }));
+      });
+  }, [selectedProvider, providerSaved]);
+
+  const statusRaw = currentProject?.status;
+  const statusStr = (() => {
+    if (!currentProject || !statusRaw) return "Pending";
+    if (typeof statusRaw === "string") return statusRaw;
+    if ("InProgress" in statusRaw) {
+      const step = (statusRaw as { InProgress: string }).InProgress;
+      if (step.startsWith("downloading")) return "Downloading";
+      if (step.startsWith("transcribing")) return "Transcribing";
+      if (step.startsWith("analyzing")) return "Analyzing";
+      if (step.startsWith("rendering")) return "Rendering";
+      return "Rendering";
+    }
+    return "Error";
+  })();
   const currentStepIndex = getStepIndex(statusStr || "Pending");
   const hasTranscript = currentProject?.transcript && currentProject.transcript.segments.length > 0;
   const hasHighlights = currentProject?.highlights && currentProject.highlights.length > 0;
 
-  async function handleTranscribe() {
-    if (!id || !whisperKey.trim()) return;
+  async function handleTranscribe(skipVtt?: boolean) {
+    if (!id) return;
     setError(null);
     try {
-      await transcribeWithWhisper(id, whisperKey);
+      await transcribeWithWhisper(id, undefined, undefined, skipVtt);
       const updated = await getProject(id);
       setCurrentProject(updated);
     } catch (err) {
-      setError(String(err));
+      setError(err);
     }
   }
 
   async function handleAnalyze() {
-    if (!id || !openaiKey.trim()) return;
+    if (!id || isAnalyzing) return;
+    if (!providerSaved[selectedProvider] && !providerKey.trim()) return;
+    setIsAnalyzing(true);
     setError(null);
     try {
-      await analyzeHighlights(id, { provider: "openai", api_key: openaiKey });
+      if (!providerSaved[selectedProvider] && providerKey.trim()) {
+        await saveApiKey(selectedProvider, providerKey);
+        setProviderSaved((prev) => ({ ...prev, [selectedProvider]: true }));
+        setProviderKey("");
+      }
+      const model = selectedModel[selectedProvider];
+      await analyzeHighlights(id, { provider: selectedProvider, model: model || undefined });
       const updated = await getProject(id);
       setCurrentProject(updated);
     } catch (err) {
-      setError(String(err));
+      setError(err);
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }
+
+  async function handleDeleteKey(provider: string) {
+    try {
+      await deleteApiKey(provider);
+      setProviderSaved((prev) => ({ ...prev, [provider]: false }));
+      setProviderKey("");
+    } catch (e) {
+      setError(e);
     }
   }
 
@@ -103,10 +213,8 @@ export default function ProjectView() {
         </div>
       </div>
 
-      {error && (
-        <div className="bg-red-900/40 border border-red-800/50 rounded-lg p-3 text-sm text-red-300">
-          {error}
-        </div>
+      {!!error && (
+        <ErrorAlert error={error} onDismiss={() => setError(null)} />
       )}
 
       <div className="flex items-center gap-2 text-xs">
@@ -138,7 +246,53 @@ export default function ProjectView() {
         })}
       </div>
 
-      {progress && <ProgressBar {...progress} />}
+      {(progress || logs.length > 0) && (
+        <div className="space-y-2">
+          {progress && <ProgressBar {...progress} />}
+          {logs.length > 0 && (
+            <button
+              onClick={() => setLogOpen(true)}
+              className="text-xs text-zinc-500 hover:text-zinc-300 flex items-center gap-1.5 transition-colors"
+            >
+              <FileText className="w-3 h-3" />
+              View transcription log ({logs.length} entries)
+            </button>
+          )}
+        </div>
+      )}
+
+      {logOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
+          onClick={(e) => { if (e.target === e.currentTarget) setLogOpen(false); }}
+        >
+          <div className="bg-zinc-900 rounded-xl border border-zinc-700 shadow-2xl w-full max-w-2xl mx-4 max-h-[80vh] flex flex-col">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 shrink-0">
+              <h3 className="text-sm font-medium text-zinc-200">Transcription Log</h3>
+              <button
+                onClick={() => setLogOpen(false)}
+                className="text-zinc-500 hover:text-zinc-200 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <ProgressLog entries={logs} maxHeight="max-h-[60vh]" />
+          </div>
+        </div>
+      )}
+
+      {currentProject.source_path && (
+        <div className="bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden">
+          <video
+            controls
+            className="w-full max-h-[50vh] bg-black"
+            preload="metadata"
+          >
+            <source src={getVideoUrl(currentProject.source_path)} type="video/mp4" />
+            Your browser does not support video playback.
+          </video>
+        </div>
+      )}
 
       {statusStr && ["Downloading", "Pending"].includes(statusStr) && (
         <div className="bg-zinc-900 rounded-xl p-5 border border-zinc-800">
@@ -148,49 +302,60 @@ export default function ProjectView() {
         </div>
       )}
 
-      {(statusStr === "Downloaded" || statusStr === "Downloading") && !hasTranscript && (
+      {(statusStr === "Downloaded" || statusStr === "Downloading" || statusStr === "Transcribing") && !hasTranscript && (
         <div className="bg-zinc-900 rounded-xl p-5 border border-zinc-800 space-y-3">
           <div className="flex items-center gap-2 text-zinc-400">
             <FileText className="w-4 h-4 text-amber-400" />
             <h2 className="text-sm font-medium uppercase tracking-wide">Transcribe</h2>
           </div>
-          <p className="text-xs text-zinc-500">Generate transcript using Whisper API</p>
-          <input
-            className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-500/50 transition-all"
-            type="password"
-            placeholder="Whisper API Key..."
-            value={whisperKey}
-            onChange={(e) => setWhisperKey(e.target.value)}
-          />
+          <p className="text-xs text-zinc-500">
+            Get transcript from YouTube auto captions — no API key needed, instant
+          </p>
           <button
             className="bg-amber-600 hover:bg-amber-500 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50 transition-colors flex items-center gap-2"
-            disabled={!whisperKey.trim() || progress?.stage === "transcribe"}
-            onClick={handleTranscribe}
+            disabled={progress?.stage === "transcribe"}
+            onClick={() => handleTranscribe()}
           >
-            {progress?.stage === "transcribe" ? "Transcribing..." : "Transcribe"}
+            {progress?.stage === "transcribe" ? "Loading captions..." : "Get Transcript"}
           </button>
         </div>
       )}
 
       {hasTranscript && (
         <div className="bg-zinc-900 rounded-xl border border-zinc-800">
-          <button
-            onClick={() => setTranscriptOpen(!transcriptOpen)}
-            className="w-full flex items-center justify-between px-5 py-3 text-sm"
-          >
+          <div className="w-full flex items-center justify-between px-5 py-3 text-sm">
             <span className="flex items-center gap-2 text-zinc-400">
               <FileText className="w-4 h-4 text-amber-400" />
               <span className="font-medium uppercase tracking-wide">Transcript</span>
               <span className="text-zinc-600 normal-case">
-                ({currentProject!.transcript!.segments.length} segments)
+                ({currentProject!.transcript!.segments.length} segments
+                {currentProject!.transcript!.source === "youtube-captions" && (
+                  <> · <span className="text-sky-400">YouTube captions</span></>
+                )}
+                )
               </span>
             </span>
-            {transcriptOpen ? (
-              <ChevronUp className="w-4 h-4 text-zinc-500" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-zinc-500" />
-            )}
-          </button>
+            <span className="flex items-center gap-2">
+              <button
+                onClick={(e) => { e.stopPropagation(); handleTranscribe(true); }}
+                disabled={progress?.stage === "transcribe"}
+                className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg border border-amber-700/50 text-amber-400 hover:bg-amber-500/10 hover:border-amber-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <RefreshCw className={`w-3 h-3 ${progress?.stage === "transcribe" ? "animate-spin" : ""}`} />
+                {progress?.stage === "transcribe" ? "Transcribing..." : "Re-transcribe"}
+              </button>
+              <button
+                onClick={() => setTranscriptOpen(!transcriptOpen)}
+                className="p-0.5"
+              >
+                {transcriptOpen ? (
+                  <ChevronUp className="w-4 h-4 text-zinc-500" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-zinc-500" />
+                )}
+              </button>
+            </span>
+          </div>
           {transcriptOpen && (
             <div className="px-5 pb-3 max-h-48 overflow-y-auto space-y-1 text-sm text-zinc-300">
               {currentProject!.transcript!.segments.map((seg, i) => (
@@ -206,7 +371,7 @@ export default function ProjectView() {
         </div>
       )}
 
-      {(statusStr === "Transcribed" || statusStr === "Transcribing" || hasTranscript) && !hasHighlights && (
+      {(statusStr === "Transcribed" || statusStr === "Transcribing" || hasTranscript) && (
         <div className="bg-zinc-900 rounded-xl p-5 border border-zinc-800 space-y-3">
           <div className="flex items-center gap-2 text-zinc-400">
             <Brain className="w-4 h-4 text-emerald-400" />
@@ -215,20 +380,88 @@ export default function ProjectView() {
           <p className="text-xs text-zinc-500">
             Analyze transcript to find the most engaging moments for clips
           </p>
-          <input
-            className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 transition-all"
-            type="password"
-            placeholder="OpenAI API Key..."
-            value={openaiKey}
-            onChange={(e) => setOpenaiKey(e.target.value)}
-          />
+
+          <div className="flex gap-2 flex-wrap">
+            {["openai", "gemini", "openrouter"].map((p) => (
+              <button
+                key={p}
+                onClick={() => setSelectedProvider(p)}
+                className={`text-xs font-medium px-3 py-1.5 rounded-lg transition-colors ${
+                  selectedProvider === p
+                    ? "bg-emerald-600/20 text-emerald-400 border border-emerald-600/30"
+                    : "bg-zinc-800 text-zinc-400 border border-zinc-700 hover:border-zinc-600"
+                }`}
+              >
+                {p === "openai" ? "OpenAI" : p === "gemini" ? "Gemini" : "OpenRouter"}
+              </button>
+            ))}
+          </div>
+
+          {providerSaved[selectedProvider] ? (
+            <div className="flex items-center justify-between bg-zinc-800/50 rounded-lg px-3 py-2">
+              <span className="flex items-center gap-2 text-sm text-zinc-400">
+                <Lock className="w-3.5 h-3.5 text-emerald-400" />
+                {selectedProvider === "openai" ? "OpenAI" : selectedProvider === "gemini" ? "Gemini" : "OpenRouter"} API key saved securely
+              </span>
+              <button
+                onClick={() => handleDeleteKey(selectedProvider)}
+                className="text-xs text-zinc-500 hover:text-red-400 transition-colors"
+              >
+                Remove
+              </button>
+            </div>
+          ) : (
+            <input
+              className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 transition-all"
+              type="password"
+              placeholder={
+                selectedProvider === "openai"
+                  ? "OpenAI API Key (sk-...)"
+                  : selectedProvider === "gemini"
+                    ? "Gemini API Key (from Google AI Studio)"
+                    : "OpenRouter API Key (from openrouter.ai/keys)"
+              }
+              value={providerKey}
+              onChange={(e) => setProviderKey(e.target.value)}
+            />
+          )}
+
+          {providerSaved[selectedProvider] && (
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-zinc-500 shrink-0">Model:</label>
+              {modelsLoading[selectedProvider] ? (
+                <span className="text-xs text-zinc-600">Loading models...</span>
+              ) : models[selectedProvider] && models[selectedProvider].length > 0 ? (
+                <select
+                  className="flex-1 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 transition-all"
+                  value={selectedModel[selectedProvider] || ""}
+                  onChange={(e) =>
+                    setSelectedModel((prev) => ({ ...prev, [selectedProvider]: e.target.value }))
+                  }
+                >
+                  {models[selectedProvider].map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id}{m.is_free ? " 🆓" : ""}
+                    </option>
+                  ))}
+                </select>
+              ) : modelError[selectedProvider] ? (
+                <span className="text-xs text-red-400">{modelError[selectedProvider]}</span>
+              ) : (
+                <span className="text-xs text-zinc-600">No models available</span>
+              )}
+            </div>
+          )}
+
           <button
             className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50 transition-colors flex items-center gap-2"
-            disabled={!openaiKey.trim() || progress?.stage === "analyze"}
+            disabled={
+              (!providerSaved[selectedProvider] && !providerKey.trim()) || isAnalyzing
+            }
             onClick={handleAnalyze}
           >
             <Wand2 className="w-4 h-4" />
-            {progress?.stage === "analyze" ? "Analyzing..." : "Analyze Highlights"}
+            {isAnalyzing ? "Analyzing..." : "Analyze Highlights"}
           </button>
         </div>
       )}
@@ -293,7 +526,7 @@ export default function ProjectView() {
         <EmptyState
           icon={FileText}
           title="Ready for transcription"
-          description="Enter your Whisper API key above to generate a transcript of the video."
+          description="Click Transcribe to generate a transcript using whisper.cpp (local, no API key needed)."
         />
       )}
     </div>

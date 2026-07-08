@@ -1,14 +1,27 @@
 import { X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 interface VideoPreviewProps {
   src: string;
   title: string;
+  startTime: number;
+  endTime: number;
   onClose: () => void;
 }
 
-export default function VideoPreview({ src, title, onClose }: VideoPreviewProps) {
+export default function VideoPreview({ src, title, startTime, endTime, onClose }: VideoPreviewProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+
+  const srcWithFragment = useMemo(() => {
+    return `${src}#t=${startTime},${endTime}`;
+  }, [src, startTime, endTime]);
+
+  const handleTimeUpdate = useCallback(() => {
+    const video = videoRef.current;
+    if (video && video.currentTime >= endTime - 0.05) {
+      video.pause();
+    }
+  }, [endTime]);
 
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
@@ -38,9 +51,11 @@ export default function VideoPreview({ src, title, onClose }: VideoPreviewProps)
         <div className="bg-black">
           <video
             ref={videoRef}
-            src={src}
+            key={srcWithFragment}
+            src={srcWithFragment}
             controls
             autoPlay
+            onTimeUpdate={handleTimeUpdate}
             className="w-full max-h-[70vh]"
           >
             Your browser does not support video playback.

@@ -7,11 +7,12 @@ import {
   Film,
   Sparkles,
 } from "lucide-react";
-import { getProject, renderClip } from "../lib/api";
+import { getProject, renderClip, getVideoUrl } from "../lib/api";
 import { useProjectStore } from "../stores/projectStore";
 import HighlightCard from "../components/HighlightCard";
 import VideoPreview from "../components/VideoPreview";
 import ProgressBar from "../components/ProgressBar";
+import ErrorAlert from "../components/ErrorAlert";
 import type { Highlight } from "../types";
 
 export default function ClipReview() {
@@ -20,13 +21,13 @@ export default function ClipReview() {
   const { currentProject, setCurrentProject, progress, setProgress } = useProjectStore();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [modes, setModes] = useState<Record<number, "Fast" | "Accurate">>({});
-  const [previewClip, setPreviewClip] = useState<{ src: string; title: string } | null>(null);
+  const [previewClip, setPreviewClip] = useState<{ src: string; title: string; startTime: number; endTime: number } | null>(null);
   const [rendering, setRendering] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     if (id) {
-      getProject(id).then(setCurrentProject).catch((e) => setError(String(e)));
+      getProject(id).then(setCurrentProject).catch((e) => setError(e));
     }
   }, [id]);
 
@@ -72,7 +73,7 @@ export default function ClipReview() {
       setProgress(null);
       navigate(`/project/${id}/output`);
     } catch (err) {
-      setError(String(err));
+      setError(err);
     } finally {
       setRendering(false);
     }
@@ -115,10 +116,8 @@ export default function ClipReview() {
         </div>
       </div>
 
-      {error && (
-        <div className="bg-red-900/40 border border-red-800/50 rounded-lg p-3 text-sm text-red-300">
-          {error}
-        </div>
+      {!!error && (
+        <ErrorAlert error={error} onDismiss={() => setError(null)} />
       )}
 
       {progress && <ProgressBar {...progress} />}
@@ -148,8 +147,10 @@ export default function ClipReview() {
               onToggle={() => toggleOne(i)}
               onPreview={() =>
                 setPreviewClip({
-                  src: currentProject.source_path || "",
+                  src: getVideoUrl(currentProject.source_path),
                   title: `Clip ${i + 1}: ${Math.floor(h.start / 60)}:${String(Math.floor(h.start % 60)).padStart(2, "0")} — ${Math.floor(h.end / 60)}:${String(Math.floor(h.end % 60)).padStart(2, "0")}`,
+                  startTime: h.start,
+                  endTime: h.end,
                 })
               }
               mode={modes[i] || "Fast"}
@@ -163,6 +164,8 @@ export default function ClipReview() {
         <VideoPreview
           src={previewClip.src}
           title={previewClip.title}
+          startTime={previewClip.startTime}
+          endTime={previewClip.endTime}
           onClose={() => setPreviewClip(null)}
         />
       )}

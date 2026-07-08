@@ -9,10 +9,11 @@ import {
   RefreshCw,
   XCircle,
 } from "lucide-react";
-import { getProject } from "../lib/api";
+import { getProject, getVideoUrl } from "../lib/api";
 import { useProjectStore } from "../stores/projectStore";
 import VideoPreview from "../components/VideoPreview";
 import EmptyState from "../components/EmptyState";
+import ErrorAlert from "../components/ErrorAlert";
 import type { ClipConfig } from "../types";
 
 async function openFolder(path: string) {
@@ -46,12 +47,12 @@ export default function RenderOutput() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { currentProject, setCurrentProject } = useProjectStore();
-  const [previewClip, setPreviewClip] = useState<{ src: string; title: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [previewClip, setPreviewClip] = useState<{ src: string; title: string; startTime: number; endTime: number } | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     if (id) {
-      getProject(id).then(setCurrentProject).catch((e) => setError(String(e)));
+      getProject(id).then(setCurrentProject).catch((e) => setError(e));
     }
   }, [id]);
 
@@ -110,10 +111,8 @@ export default function RenderOutput() {
         </button>
       </div>
 
-      {error && (
-        <div className="bg-red-900/40 border border-red-800/50 rounded-lg p-3 text-sm text-red-300">
-          {error}
-        </div>
+      {!!error && (
+        <ErrorAlert error={error} onDismiss={() => setError(null)} />
       )}
 
       {renderedClips.length === 0 ? (
@@ -136,13 +135,15 @@ export default function RenderOutput() {
               {clip.rendered_path ? (
                 <div className="relative group">
                   <video
-                    src={clip.rendered_path}
+                    src={getVideoUrl(clip.rendered_path)}
                     className="w-full aspect-[9/16] object-cover bg-black"
                     preload="metadata"
                     onClick={() =>
                       setPreviewClip({
-                        src: clip.rendered_path!,
+                        src: getVideoUrl(clip.rendered_path),
                         title: `Clip ${i + 1}`,
+                        startTime: 0,
+                        endTime: clip.end - clip.start,
                       })
                     }
                   />
@@ -189,6 +190,8 @@ export default function RenderOutput() {
                           setPreviewClip({
                             src: clip.rendered_path!,
                             title: `Clip ${i + 1}`,
+                            startTime: 0,
+                            endTime: clip.end - clip.start,
                           })
                         }
                         className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg py-1.5 text-xs font-medium transition-colors flex items-center justify-center gap-1"
@@ -222,6 +225,8 @@ export default function RenderOutput() {
         <VideoPreview
           src={previewClip.src}
           title={previewClip.title}
+          startTime={previewClip.startTime}
+          endTime={previewClip.endTime}
           onClose={() => setPreviewClip(null)}
         />
       )}

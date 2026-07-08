@@ -44,6 +44,7 @@ export type ProjectStatus =
   | "Rendering"
   | "Rendered"
   | "Ready"
+  | { InProgress: string }
   | { Error: string };
 
 export interface Project {
@@ -110,8 +111,13 @@ export interface DetectConfig {
 
 export interface AiConfig {
   provider: string;
-  api_key: string;
   model?: string;
+}
+
+export interface GpuInfo {
+  available: boolean;
+  encoder: string;
+  label: string;
 }
 
 export interface MediaInfo {
@@ -119,4 +125,57 @@ export interface MediaInfo {
   width: number;
   height: number;
   codec: string;
+}
+
+export type JobType =
+  | "Download"
+  | "Transcribe"
+  | "Analyze"
+  | { RenderClip: number };
+
+export type JobStatus =
+  | "Pending"
+  | "Running"
+  | "Completed"
+  | { Failed: string };
+
+export interface ModelInfo {
+  exists: boolean;
+  filename: string;
+  size: string;
+}
+
+export interface SidecarStatus {
+  installed: boolean;
+  name: string;
+  path: string;
+  version: string;
+}
+
+export interface QueuedJob {
+  id: string;
+  project_id: string;
+  job_type: JobType;
+  status: JobStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StorageEntry {
+  label: string;
+  path: string;
+  bytes: number;
+  formatted: string;
+}
+
+export interface StorageUsage {
+  entries: StorageEntry[];
+  total_bytes: number;
+  total_formatted: string;
+}
+
+export interface CleanupResult {
+  bytes_freed: number;
+  formatted: string;
+  details: string[];
 }

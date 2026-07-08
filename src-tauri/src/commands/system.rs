@@ -1,6 +1,6 @@
-use serde::Serialize;
+use crate::sidecar::gpu;
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub struct AppInfo {
     pub app_version: String,
     pub tauri_version: String,
@@ -16,5 +16,10 @@ pub fn get_app_info() -> Result<AppInfo, String> {
 
 #[tauri::command]
 pub fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+    format!("Hello, {name}! You've been greeted from Rust!")
+}
+
+#[tauri::command]
+pub fn get_gpu_info() -> gpu::GpuInfo {
+    gpu::detect_gpu()
 }

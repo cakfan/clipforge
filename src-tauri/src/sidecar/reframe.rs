@@ -1,8 +1,11 @@
-use std::process::Command;
+use crate::sidecar::ffmpeg::ffmpeg_path;
+use crate::sidecar::gpu;
+use crate::sidecar::spawn;
+use std::time::Duration;
 
-const FFMPEG_BIN: &str = "ffmpeg";
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(600);
 
-pub fn crop_to_vertical(
+pub async fn crop_to_vertical(
     input: &str,
     output: &str,
     start: f64,
@@ -18,99 +21,99 @@ pub fn crop_to_vertical(
 
     let target_w = 1080u32;
     let target_h = 1920u32;
+    let gpu_info = gpu::detect_gpu();
+    let encoder_args = gpu::video_encoder_args(&gpu_info);
 
-    let output = Command::new(FFMPEG_BIN)
-        .args([
-            "-ss",
-            &start.to_string(),
-            "-to",
-            &end.to_string(),
-            "-i",
-            input,
-            "-vf",
-            &format!(
-                "crop={}:{}:{}:{},scale={}:{}",
-                crop_w, crop_h, crop_x, crop_y, target_w, target_h
-            ),
-            "-c:a",
-            "aac",
-            "-y",
-            output,
-        ])
-        .output()
-        .map_err(|e| format!("Failed to spawn ffmpeg for crop: {}", e))?;
+    let mut args: Vec<String> = vec![
+        "-ss".into(),
+        start.to_string(),
+        "-to".into(),
+        end.to_string(),
+        "-i".into(),
+        input.into(),
+        "-vf".into(),
+        format!(
+            "crop={}:{}:{}:{},scale={}:{}",
+            crop_w, crop_h, crop_x, crop_y, target_w, target_h
+        ),
+    ];
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("FFmpeg crop failed: {}", stderr));
+    args.extend(encoder_args);
+    args.extend(["-c:a".into(), "aac".into(), "-y".into(), output.into()]);
+
+    let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+
+    let result = spawn::run_with_timeout(&ffmpeg_path(), &args_refs, FFMPEG_TIMEOUT).await?;
+
+    if !result.status.success() {
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        return Err(format!("FFmpeg crop failed: {stderr}"));
     }
 
     Ok(())
 }
 
-pub fn extract_audio_segment(
+pub async fn extract_audio_segment(
     input: &str,
     output: &str,
     start: f64,
     end: f64,
 ) -> Result<(), String> {
-    let result = Command::new(FFMPEG_BIN)
-        .args([
-            "-ss",
-            &start.to_string(),
-            "-to",
-            &end.to_string(),
-            "-i",
-            input,
-            "-vn",
-            "-acodec",
-            "pcm_s16le",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            "-y",
-            output,
-        ])
-        .output()
-        .map_err(|e| format!("Failed to spawn ffmpeg for audio extract: {}", e))?;
+    let args = [
+        "-ss",
+        &start.to_string(),
+        "-to",
+        &end.to_string(),
+        "-i",
+        input,
+        "-vn",
+        "-acodec",
+        "pcm_s16le",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-y",
+        output,
+    ];
+
+    let result = spawn::run_with_timeout(&ffmpeg_path(), &args, Duration::from_secs(300)).await?;
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        return Err(format!("FFmpeg audio extract failed: {}", stderr));
+        return Err(format!("FFmpeg concat failed: {stderr}"));
     }
 
     Ok(())
 }
 
-pub fn extract_frames(
+pub async fn extract_frames(
     input: &str,
     output_pattern: &str,
     fps: f64,
     start: f64,
     end: f64,
 ) -> Result<(), String> {
-    let result = Command::new(FFMPEG_BIN)
-        .args([
-            "-ss",
-            &start.to_string(),
-            "-to",
-            &end.to_string(),
-            "-i",
-            input,
-            "-vf",
-            &format!("fps={}", fps),
-            "-qscale:v",
-            "2",
-            "-y",
-            output_pattern,
-        ])
-        .output()
-        .map_err(|e| format!("Failed to spawn ffmpeg for frame extraction: {}", e))?;
+    let args = [
+        "-ss",
+        &start.to_string(),
+        "-to",
+        &end.to_string(),
+        "-i",
+        input,
+        "-vf",
+        &format!("fps={fps}"),
+        "-qscale:v",
+        "2",
+        "-y",
+        output_pattern,
+    ];
+
+    let result = spawn::run_with_timeout(&ffmpeg_path(), &args, Duration::from_secs(120)).await?;
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        return Err(format!("FFmpeg frame extraction failed: {}", stderr));
+        return Err(format!("FFmpeg frame extraction failed: {stderr}"));
     }
 
     Ok(())

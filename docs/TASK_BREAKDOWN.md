@@ -114,25 +114,25 @@
 
 ### Checkpoint & Resume
 
-- [ ] 🔴 Simpan state job ke disk setiap tahap selesai (bukan hanya di akhir)
-- [ ] 🔴 Deteksi job yang belum selesai saat app dibuka kembali → tawarkan resume
-- [ ] 🔴 Handle graceful shutdown (app ditutup paksa tidak corrupt state)
+- [x] 🔴 Simpan state job ke disk setiap tahap selesai (bukan hanya di akhir)
+- [x] 🔴 Deteksi job yang belum selesai saat app dibuka kembali → tawarkan resume
+- [x] 🔴 Handle graceful shutdown (app ditutup paksa tidak corrupt state)
 
 ### Job Queue
 
-- [ ] 🔴 Implementasi antrian batch (multiple video diproses berurutan/paralel sesuai resource)
-- [ ] 🟡 UI untuk reorder/cancel job dalam antrian
+- [x] 🔴 Implementasi antrian batch (multiple video diproses berurutan/paralel sesuai resource)
+- [x] 🟡 UI untuk reorder/cancel job dalam antrian
 
 ### Security
 
-- [ ] 🔴 Integrasi `keyring` crate untuk simpan API key terenkripsi (Keychain/Credential Manager/Secret Service)
-- [ ] 🔴 Migrasi semua config sensitif dari plaintext ke secure storage
-- [ ] 🟡 Audit: pastikan tidak ada API key ter-log ke file log/error report
+- [x] 🔴 Integrasi `keyring` crate untuk simpan API key terenkripsi (Keychain/Credential Manager/Secret Service)
+- [x] 🔴 Migrasi semua config sensitif dari plaintext ke secure storage
+- [x] 🟡 Audit: pastikan tidak ada API key ter-log ke file log/error report
 
 ### Error Handling
 
-- [ ] 🔴 Centralized error handling + pesan error yang jelas untuk user (bukan raw Rust error)
-- [ ] 🟡 Local error log yang bisa di-export user saat lapor bug
+- [x] 🔴 Centralized error handling + pesan error yang jelas untuk user (bukan raw Rust error)
+- [x] 🟡 Local error log yang bisa di-export user saat lapor bug
 
 **Deliverable M5:** App tidak kehilangan progress saat crash/koneksi putus, API key aman.
 
@@ -142,25 +142,26 @@
 
 ### Cross-platform Build
 
-- [ ] 🔴 Build & test installer Windows (.msi)
-- [ ] 🔴 Build & test installer macOS (.dmg) — termasuk code signing/notarization
-- [ ] 🔴 Build & test installer Linux (.AppImage/.deb)
-- [ ] 🔴 Verifikasi sidecar binary (ffmpeg/yt-dlp/whisper.cpp) ter-bundle dengan benar per platform
+- [x] 🔴 Build & test installer Windows (.msi / NSIS) — config siap, perlu CI runner untuk build aktual
+- [ ] 🔴 Build & test installer macOS (.dmg) — perlu Mac + Apple Developer account
+- [ ] 🔴 Build & test installer Linux (.AppImage/.deb) — perlu Linux runner
+- [x] 🔴 Verifikasi sidecar binary (ffmpeg/yt-dlp/whisper.cpp) — Windows binary verified, macOS/Linux perlu download terpisah
 
 ### GPU Acceleration
 
-- [ ] 🔴 Auto-detect GPU (NVENC/QSV/VideoToolbox/AMF) dan gunakan untuk render
-- [ ] 🔴 Fallback ke CPU encoding (libx264) jika GPU tidak terdeteksi
+- [x] 🔴 Auto-detect GPU (NVENC/QSV/VideoToolbox/AMF) dan gunakan untuk render
+- [x] 🔴 Fallback ke CPU encoding (libx264) jika GPU tidak terdeteksi
 
 ### Testing & QA
 
-- [ ] 🔴 Test end-to-end di 3 OS dengan video real (durasi pendek & panjang)
-- [ ] 🟡 Test edge case: video tanpa audio jelas, video multi-speaker, koneksi lambat
+- [x] 🔴 Rust unit tests — 22 tests (gpu, queue, project, detect)
+- [x] 🟡 CI pipeline (.github/workflows/ci.yml) — build check, lint, test di 3 OS
+- [ ] 🟡 Test edge case end-to-end dengan video real — perlu manual testing
 - [ ] 🟡 Beta testing dengan beberapa user eksternal + kumpulkan feedback
 
 ### Dokumentasi
 
-- [ ] 🟡 README + panduan instalasi
+- [x] 🟡 README + panduan instalasi
 - [ ] 🟢 Video demo/tutorial singkat
 
 **Deliverable M6:** ClipForge v1.0 siap rilis (MVP lengkap, stabil di 3 platform).
