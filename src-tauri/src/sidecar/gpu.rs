@@ -10,6 +10,8 @@ pub struct GpuInfo {
     pub label: String,
 }
 
+use crate::sidecar::ffmpeg::ffmpeg_path;
+
 pub fn detect_gpu() -> GpuInfo {
     if let Some(cached) = GPU_CACHE.lock().unwrap().as_ref() {
         return cached.clone();
@@ -18,6 +20,28 @@ pub fn detect_gpu() -> GpuInfo {
     let result = probe_hw_encoder();
     *GPU_CACHE.lock().unwrap() = Some(result.clone());
     result
+}
+
+fn test_encoder(encoder: &str) -> bool {
+    let ffmpeg = ffmpeg_path();
+    let output = Command::new(&ffmpeg)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=64x64:d=0.1",
+            "-c:v",
+            encoder,
+            "-f",
+            "null",
+            "-",
+            "-y",
+        ])
+        .output();
+    matches!(output, Ok(o) if o.status.success())
 }
 
 fn probe_hw_encoder() -> GpuInfo {
@@ -36,24 +60,8 @@ fn probe_hw_encoder() -> GpuInfo {
         ("h264_nvenc", "h264_nvenc", "NVIDIA NVENC"),
     ];
 
-    let output = match Command::new("ffmpeg")
-        .args(["-hide_banner", "-encoders"])
-        .output()
-    {
-        Ok(o) => o,
-        Err(_) => {
-            return GpuInfo {
-                available: false,
-                encoder: "libx264".to_string(),
-                label: "CPU (libx264)".to_string(),
-            };
-        }
-    };
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-
-    for (name, encoder, label) in &candidates {
-        if stdout.contains(name) {
+    for (_, encoder, label) in &candidates {
+        if test_encoder(encoder) {
             return GpuInfo {
                 available: true,
                 encoder: encoder.to_string(),

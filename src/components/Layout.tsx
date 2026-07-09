@@ -7,6 +7,7 @@ import {
   Menu,
   ChevronLeft,
   Cpu,
+  FolderOpen,
 } from "lucide-react";
 import { useProjectStore } from "../stores/projectStore";
 import { useUiStore } from "../stores/uiStore";
@@ -16,6 +17,7 @@ import type { GpuInfo } from "../types";
 
 const navItems = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/outputs", label: "Outputs", icon: FolderOpen },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 

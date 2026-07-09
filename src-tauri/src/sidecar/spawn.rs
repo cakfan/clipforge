@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
@@ -59,6 +60,35 @@ pub async fn run_with_timeout(
 ) -> Result<std::process::Output, String> {
     let mut child = cmd(program)
         .args(args)
+        .spawn()
+        .map_err(|e| format!("Failed to spawn {program}: {e}"))?;
+
+    let result = tokio::time::timeout(timeout, collect_output(&mut child)).await;
+
+    match result {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err(format!("{program} I/O error: {e}"))
+        }
+        Err(_elapsed) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err(format!("{program} timed out after {}s", timeout.as_secs()))
+        }
+    }
+}
+
+pub async fn run_with_timeout_in(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+    current_dir: &Path,
+) -> Result<std::process::Output, String> {
+    let mut child = cmd(program)
+        .args(args)
+        .current_dir(current_dir)
         .spawn()
         .map_err(|e| format!("Failed to spawn {program}: {e}"))?;
 

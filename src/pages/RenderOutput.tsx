@@ -188,7 +188,7 @@ export default function RenderOutput() {
                       <button
                         onClick={() =>
                           setPreviewClip({
-                            src: clip.rendered_path!,
+                            src: getVideoUrl(clip.rendered_path),
                             title: `Clip ${i + 1}`,
                             startTime: 0,
                             endTime: clip.end - clip.start,

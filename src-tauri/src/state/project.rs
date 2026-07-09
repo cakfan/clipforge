@@ -1,4 +1,4 @@
-use crate::state::clip::ClipConfig;
+use crate::state::clip::{ClipConfig, CaptionStyle};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -16,6 +16,8 @@ pub struct Project {
     pub updated_at: String,
     #[serde(default)]
     pub project_dir: String,
+    #[serde(default)]
+    pub caption_style: CaptionStyle,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -120,6 +122,7 @@ impl Project {
             created_at: now.clone(),
             updated_at: now,
             project_dir: data_dir().join(&id).to_string_lossy().to_string(),
+            caption_style: CaptionStyle::default(),
         }
     }
 

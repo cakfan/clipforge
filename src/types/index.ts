@@ -59,6 +59,7 @@ export interface Project {
   created_at: string;
   updated_at: string;
   project_dir: string;
+  caption_style: CaptionStyle;
 }
 
 export type RenderMode = "Fast" | "Accurate";
@@ -71,6 +72,7 @@ export interface CaptionStyle {
   outline_color: string;
   outline_width: number;
   position: string;
+  animation: string;
 }
 
 export interface ClipConfig {
@@ -78,7 +80,6 @@ export interface ClipConfig {
   end: number;
   mode: RenderMode;
   caption_enabled: boolean;
-  caption_style: CaptionStyle;
   rendered_path: string | null;
 }
 

@@ -1,6 +1,7 @@
 use crate::sidecar::bin_dir;
 use std::io::BufRead;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 pub(crate) fn ffmpeg_path() -> String {
     let appdata_bin = bin_dir().join("ffmpeg.exe");
@@ -9,6 +10,16 @@ pub(crate) fn ffmpeg_path() -> String {
     }
     "ffmpeg".to_string()
 }
+
+fn ffprobe_path() -> String {
+    let appdata_bin = bin_dir().join("ffprobe.exe");
+    if appdata_bin.exists() {
+        return appdata_bin.to_string_lossy().to_string();
+    }
+    "ffprobe".to_string()
+}
+
+static MEDIA_INFO_CACHE: OnceLock<Mutex<Option<(String, MediaInfo)>>> = OnceLock::new();
 
 pub fn check_version() -> Result<String, String> {
     let output = Command::new(ffmpeg_path())
@@ -34,12 +45,67 @@ pub struct MediaInfo {
 }
 
 pub fn get_media_info(path: &str) -> Result<MediaInfo, String> {
-    let output = Command::new(ffmpeg_path())
+    let cache = MEDIA_INFO_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cached_path, info)) = guard.as_ref() {
+            if cached_path == path {
+                return Ok(info.clone());
+            }
+        }
+    }
+
+    let ffprobe = ffprobe_path();
+    let probe_result = Command::new(&ffprobe)
         .args([
-            "-i", path,
-            "-f", "null",
-            "-",
+            "-v", "quiet",
+            "-print_format", "json",
+            "-show_format",
+            "-show_streams",
+            path,
         ])
+        .output();
+
+    let output = match probe_result {
+        Ok(o) if o.status.success() => o,
+        _ => {
+            let info = get_media_info_fallback(path)?;
+            if let Ok(mut guard) = cache.lock() {
+                *guard = Some((path.to_string(), info.clone()));
+            }
+            return Ok(info);
+        }
+    };
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let data: serde_json::Value = serde_json::from_str(&stdout)
+        .map_err(|e| format!("Failed to parse ffprobe output: {e}"))?;
+
+    let streams = data["streams"].as_array().ok_or("No streams in video")?;
+    let video_stream = streams
+        .iter()
+        .find(|s| s["codec_type"].as_str() == Some("video"))
+        .ok_or("No video stream found")?;
+
+    let width = video_stream["width"].as_u64().unwrap_or(0) as u32;
+    let height = video_stream["height"].as_u64().unwrap_or(0) as u32;
+    let codec = video_stream["codec_name"].as_str().unwrap_or("unknown").to_string();
+    let duration = data["format"]["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+
+    let info = MediaInfo { duration, width, height, codec };
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((path.to_string(), info.clone()));
+    }
+
+    Ok(info)
+}
+
+fn get_media_info_fallback(path: &str) -> Result<MediaInfo, String> {
+    let output = Command::new(ffmpeg_path())
+        .args(["-i", path, "-f", "null", "-"])
         .output()
         .map_err(|e| format!("Failed to spawn ffmpeg: {e}"))?;
 
@@ -93,12 +159,7 @@ pub fn get_media_info(path: &str) -> Result<MediaInfo, String> {
         })
         .unwrap_or_default();
 
-    Ok(MediaInfo {
-        duration,
-        width,
-        height,
-        codec,
-    })
+    Ok(MediaInfo { duration, width, height, codec })
 }
 
 pub async fn extract_audio(

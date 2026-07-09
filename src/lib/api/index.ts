@@ -13,6 +13,7 @@ import type {
   QueuedJob,
   GpuInfo,
   ModelInfo,
+  CaptionStyle,
 } from "../../types";
 
 export function getVideoUrl(filePath: string | null | undefined): string {
@@ -124,6 +125,26 @@ export async function renderClip(config: RenderConfig): Promise<string> {
 
 export async function detectFaces(config: DetectConfig): Promise<FaceRegion[]> {
   return await invoke<FaceRegion[]>("detect_faces", { config });
+}
+
+export async function setProjectCaptionStyle(
+  projectId: string,
+  style: CaptionStyle
+): Promise<void> {
+  return await invoke<void>("set_project_caption_style", {
+    projectId,
+    style,
+  });
+}
+
+export async function deleteClipRender(
+  projectId: string,
+  clipIndex: number
+): Promise<void> {
+  return await invoke<void>("delete_clip_render", {
+    projectId,
+    clipIndex,
+  });
 }
 
 // --- Credentials (secure API key storage via OS keychain) ---

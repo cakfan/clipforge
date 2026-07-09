@@ -1,3 +1,4 @@
+use crate::state::clip::CaptionStyle;
 use crate::state::error::AppError;
 use crate::state::project::Project;
 
@@ -45,4 +46,40 @@ pub fn resume_project(project_id: String) -> Result<Project, AppError> {
     let checkpoint = project.checkpoint_step();
     tracing::info!("Resuming project {} from checkpoint: {:?}", project_id, checkpoint);
     Ok(project)
+}
+
+#[tauri::command]
+pub fn set_project_caption_style(
+    project_id: String,
+    style: CaptionStyle,
+) -> Result<(), AppError> {
+    let mut project = Project::load(&project_id).map_err(AppError::not_found)?;
+    project.caption_style = style;
+    project.save().map_err(|e| AppError::internal(e))?;
+    tracing::info!("Updated caption style for project {}", project_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_clip_render(
+    project_id: String,
+    clip_index: usize,
+) -> Result<(), AppError> {
+    let mut project = Project::load(&project_id).map_err(AppError::not_found)?;
+    let clip = project
+        .clips
+        .get_mut(clip_index)
+        .ok_or_else(|| AppError::validation("Clip index out of bounds"))?;
+
+    if let Some(path) = clip.rendered_path.take() {
+        let p = std::path::Path::new(&path);
+        if p.exists() {
+            std::fs::remove_file(p)
+                .map_err(|e| AppError::internal(format!("Failed to delete render file: {e}")))?;
+        }
+        project.save().map_err(|e| AppError::internal(e))?;
+        tracing::info!("Deleted render for project {} clip {}", project_id, clip_index);
+    }
+
+    Ok(())
 }

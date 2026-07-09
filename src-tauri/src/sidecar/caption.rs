@@ -13,6 +13,33 @@ fn escape_ass_text(text: &str) -> String {
         .replace('\n', "\\N")
 }
 
+fn rgb_to_ass_color(hex: &str) -> String {
+    let hex = hex.trim_start_matches('#');
+    if hex.len() == 6 {
+        let r = &hex[0..2];
+        let g = &hex[2..4];
+        let b = &hex[4..6];
+        format!("{b}{g}{r}")
+    } else {
+        hex.to_string()
+    }
+}
+
+fn animation_tag(style: &CaptionStyle) -> String {
+    match style.animation.as_str() {
+        "fade" => "{\\fad(150,150)}".to_string(),
+        "slide" => {
+            let y = match style.position.as_str() {
+                "top" => "100",
+                "auto" => "1100",
+                _ => "1750",
+            };
+            format!("{{\\move(540,1920,540,{y},0,300)}}")
+        }
+        _ => String::new(),
+    }
+}
+
 pub fn generate_ass(
     words: &[WordTimestamp],
     style: &CaptionStyle,
@@ -23,11 +50,13 @@ pub fn generate_ass(
         return Err("No words to generate caption".to_string());
     }
 
-    let pos_y = match style.position.as_str() {
-        "top" => "10",
-        "auto" => "400",
-        _ => "700",
+    let (alignment, margin_v) = match style.position.as_str() {
+        "top" => ("8", "50"),
+        "auto" => ("2", "400"),
+        _ => ("2", "50"),
     };
+
+    let anim_tag = animation_tag(style);
 
     let header = format!(
         "\
@@ -39,17 +68,18 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font},{size},&H00{fc},&H00{kc},&H00{oc},&H00000000,0,0,0,0,100,100,0,0,1,{outline},0,2,50,50,{pos_y},1
+Style: Default,{font},{size},&H00{fc},&H00{kc},&H00{oc},&H00000000,1,0,0,0,100,100,0,0,1,{outline},0,{align},50,50,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         font = style.font_family,
         size = style.font_size,
-        fc = style.font_color.trim_start_matches('#'),
-        kc = style.highlight_color.trim_start_matches('#'),
-        oc = style.outline_color.trim_start_matches('#'),
+        fc = rgb_to_ass_color(&style.font_color),
+        kc = rgb_to_ass_color(&style.highlight_color),
+        oc = rgb_to_ass_color(&style.outline_color),
         outline = style.outline_width,
-        pos_y = pos_y,
+        align = alignment,
+        margin_v = margin_v,
     );
 
     let format_time = |secs: f64| -> String {
@@ -72,9 +102,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
                 let line_end = last.end;
                 let line_text = build_karaoke_line(&line_words);
                 events.push_str(&format!(
-                    "Comment: 0,{},{},Default,,0,0,0,,{}\n",
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{}{}\n",
                     format_time(line_start),
                     format_time(line_end),
+                    anim_tag,
                     line_text
                 ));
             }
@@ -89,10 +120,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     if let Some(last) = line_words.last() {
         let line_end = last.end;
         let line_text = build_karaoke_line(&line_words);
-        events.push_str(&format!(
-            "Comment: 0,{},{},Default,,0,0,0,,{}\n",
+                events.push_str(&format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{}{}\n",
             format_time(line_start),
             format_time(line_end),
+            anim_tag,
             line_text
         ));
     }
@@ -124,6 +156,23 @@ pub async fn burn_captions(
     let ass_dir = Path::new(ass_path)
         .parent()
         .unwrap_or(Path::new("."))
+        .to_path_buf();
+
+    let ass_filename = Path::new(ass_path)
+        .file_name()
+        .unwrap_or(std::ffi::OsStr::new("input.ass"))
+        .to_string_lossy()
+        .to_string();
+
+    let input_filename = Path::new(input)
+        .file_name()
+        .unwrap_or(std::ffi::OsStr::new("input.mp4"))
+        .to_string_lossy()
+        .to_string();
+
+    let output_filename = Path::new(output)
+        .file_name()
+        .unwrap_or(std::ffi::OsStr::new("output.mp4"))
         .to_string_lossy()
         .to_string();
 
@@ -132,17 +181,21 @@ pub async fn burn_captions(
 
     let mut args: Vec<String> = vec![
         "-i".into(),
-        input.into(),
+        input_filename,
         "-vf".into(),
-        format!("subtitles='{ass_path}':fontsdir='{ass_dir}'"),
+        format!("subtitles={ass_filename}:fontsdir=."),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-movflags".into(),
+        "+faststart".into(),
     ];
 
     args.extend(encoder_args);
-    args.extend(["-c:a".into(), "copy".into(), "-y".into(), output.into()]);
+    args.extend(["-c:a".into(), "copy".into(), "-y".into(), output_filename]);
 
     let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
 
-    let result = spawn::run_with_timeout(&ffmpeg_path(), &args_refs, CAPTION_TIMEOUT).await?;
+    let result = spawn::run_with_timeout_in(&ffmpeg_path(), &args_refs, CAPTION_TIMEOUT, &ass_dir).await?;
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);

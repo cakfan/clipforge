@@ -24,18 +24,20 @@ pub struct CaptionStyle {
     pub outline_color: String,
     pub outline_width: u32,
     pub position: String,
+    pub animation: String,
 }
 
 impl Default for CaptionStyle {
     fn default() -> Self {
         Self {
-            font_family: "Inter".to_string(),
+            font_family: "Arial".to_string(),
             font_size: 48,
             font_color: "#FFFFFF".to_string(),
             highlight_color: "#00E5FF".to_string(),
             outline_color: "#000000".to_string(),
             outline_width: 3,
             position: "bottom".to_string(),
+            animation: "none".to_string(),
         }
     }
 }
@@ -46,7 +48,6 @@ pub struct ClipConfig {
     pub end: f64,
     pub mode: RenderMode,
     pub caption_enabled: bool,
-    pub caption_style: CaptionStyle,
     pub rendered_path: Option<String>,
 }
 
@@ -57,7 +58,6 @@ impl ClipConfig {
             end,
             mode: RenderMode::Fast,
             caption_enabled: true,
-            caption_style: CaptionStyle::default(),
             rendered_path: None,
         }
     }

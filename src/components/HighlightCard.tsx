@@ -1,4 +1,4 @@
-import { Sparkles, Clock, CheckSquare, Square, Zap, Eye } from "lucide-react";
+import { Sparkles, Clock, CheckSquare, Square, Zap, Eye, Subtitles } from "lucide-react";
 import type { Highlight } from "../types";
 
 interface HighlightCardProps {
@@ -9,6 +9,8 @@ interface HighlightCardProps {
   onPreview: () => void;
   mode: "Fast" | "Accurate";
   onModeChange: (mode: "Fast" | "Accurate") => void;
+  captionEnabled: boolean;
+  onCaptionToggle: () => void;
 }
 
 function fmtTime(secs: number) {
@@ -24,6 +26,8 @@ export default function HighlightCard({
   onPreview,
   mode,
   onModeChange,
+  captionEnabled,
+  onCaptionToggle,
 }: HighlightCardProps) {
   const scoreColor =
     highlight.score >= 8
@@ -91,6 +95,18 @@ export default function HighlightCard({
             >
               <Zap className="w-3 h-3 inline mr-0.5 -mt-0.5" />
               Accurate
+            </button>
+            <div className="w-px h-4 bg-zinc-800" />
+            <button
+              onClick={onCaptionToggle}
+              className={`text-xs px-2 py-0.5 rounded transition-colors flex items-center gap-1 ${
+                captionEnabled
+                  ? "bg-cyan-600/20 text-cyan-400 border border-cyan-500/30"
+                  : "text-zinc-500 hover:text-zinc-300 border border-transparent"
+              }`}
+            >
+              <Subtitles className="w-3 h-3" />
+              CC
             </button>
           </div>
           <button

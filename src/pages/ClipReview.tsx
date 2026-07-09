@@ -7,27 +7,35 @@ import {
   Film,
   Sparkles,
 } from "lucide-react";
-import { getProject, renderClip, getVideoUrl } from "../lib/api";
+import { getProject, renderClip, getVideoUrl, setProjectCaptionStyle } from "../lib/api";
 import { useProjectStore } from "../stores/projectStore";
 import HighlightCard from "../components/HighlightCard";
 import VideoPreview from "../components/VideoPreview";
-import ProgressBar from "../components/ProgressBar";
+import RenderProgressDialog from "../components/RenderProgressDialog";
 import ErrorAlert from "../components/ErrorAlert";
-import type { Highlight } from "../types";
+import CaptionStyleEditor from "../components/CaptionStyleEditor";
+import type { Highlight, CaptionStyle } from "../types";
 
 export default function ClipReview() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { currentProject, setCurrentProject, progress, setProgress } = useProjectStore();
+  const { currentProject, setCurrentProject, progress, setProgress, logEntries, clearLog } = useProjectStore();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [modes, setModes] = useState<Record<number, "Fast" | "Accurate">>({});
+  const [captionEnabled, setCaptionEnabled] = useState<Record<number, boolean>>({});
+  const [captionStyle, setCaptionStyle] = useState<CaptionStyle | null>(null);
   const [previewClip, setPreviewClip] = useState<{ src: string; title: string; startTime: number; endTime: number } | null>(null);
   const [rendering, setRendering] = useState(false);
+  const [renderDialogOpen, setRenderDialogOpen] = useState(false);
+  const [renderedCount, setRenderedCount] = useState(0);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     if (id) {
-      getProject(id).then(setCurrentProject).catch((e) => setError(e));
+      getProject(id).then((p) => {
+        setCurrentProject(p);
+        setCaptionStyle(p.caption_style);
+      }).catch((e) => setError(e));
     }
   }, [id]);
 
@@ -54,24 +62,44 @@ export default function ClipReview() {
     setModes((prev) => ({ ...prev, [idx]: mode }));
   }, []);
 
+  const toggleCaption = useCallback((idx: number) => {
+    setCaptionEnabled((prev) => ({ ...prev, [idx]: !(prev[idx] ?? true) }));
+  }, []);
+
+  const handleCaptionStyleChange = useCallback(async (style: CaptionStyle) => {
+    setCaptionStyle(style);
+    if (id) {
+      try {
+        await setProjectCaptionStyle(id, style);
+      } catch (err) {
+        console.error("Failed to save caption style:", err);
+      }
+    }
+  }, [id]);
+
   async function handleRender() {
     if (!id || selected.size === 0) return;
     setRendering(true);
+    setRenderDialogOpen(true);
     setError(null);
+    setRenderedCount(0);
+    clearLog();
     try {
+      let count = 0;
       for (const idx of selected) {
         const mode = modes[idx] || "Fast";
         await renderClip({
           project_id: id,
           clip_index: idx,
           mode,
-          caption_enabled: true,
+          caption_enabled: captionEnabled[idx] ?? true,
         });
+        count++;
+        setRenderedCount(count);
       }
       const updated = await getProject(id);
       setCurrentProject(updated);
       setProgress(null);
-      navigate(`/project/${id}/output`);
     } catch (err) {
       setError(err);
     } finally {
@@ -120,7 +148,19 @@ export default function ClipReview() {
         <ErrorAlert error={error} onDismiss={() => setError(null)} />
       )}
 
-      {progress && <ProgressBar {...progress} />}
+      {captionStyle && (
+        <CaptionStyleEditor style={captionStyle} onChange={handleCaptionStyleChange} />
+      )}
+
+      <RenderProgressDialog
+        open={renderDialogOpen}
+        progress={progress}
+        logEntries={logEntries}
+        clipCount={selected.size}
+        renderedCount={renderedCount}
+        onClose={() => { setRenderDialogOpen(false); clearLog(); }}
+        onViewOutput={() => { setRenderDialogOpen(false); clearLog(); navigate(`/project/${id}/output`); }}
+      />
 
       {highlights.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -155,6 +195,8 @@ export default function ClipReview() {
               }
               mode={modes[i] || "Fast"}
               onModeChange={(m) => setMode(i, m)}
+              captionEnabled={captionEnabled[i] ?? true}
+              onCaptionToggle={() => toggleCaption(i)}
             />
           ))}
         </div>

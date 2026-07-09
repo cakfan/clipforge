@@ -36,6 +36,10 @@ pub async fn crop_to_vertical(
             "crop={}:{}:{}:{},scale={}:{}",
             crop_w, crop_h, crop_x, crop_y, target_w, target_h
         ),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-movflags".into(),
+        "+faststart".into(),
     ];
 
     args.extend(encoder_args);
@@ -81,7 +85,7 @@ pub async fn extract_audio_segment(
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        return Err(format!("FFmpeg concat failed: {stderr}"));
+        return Err(format!("FFmpeg audio extraction failed: {stderr}"));
     }
 
     Ok(())
@@ -90,7 +94,6 @@ pub async fn extract_audio_segment(
 pub async fn extract_frames(
     input: &str,
     output_pattern: &str,
-    fps: f64,
     start: f64,
     end: f64,
 ) -> Result<(), String> {
@@ -102,7 +105,7 @@ pub async fn extract_frames(
         "-i",
         input,
         "-vf",
-        &format!("fps={fps}"),
+        "fps=0.5",
         "-qscale:v",
         "2",
         "-y",

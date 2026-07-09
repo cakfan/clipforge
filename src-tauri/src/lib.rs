@@ -91,6 +91,8 @@ pub fn run() {
             commands::credentials::delete_api_key,
             commands::project::list_incomplete_projects,
             commands::project::resume_project,
+            commands::project::set_project_caption_style,
+            commands::project::delete_clip_render,
             commands::queue::get_queue,
             commands::queue::add_job,
             commands::queue::remove_job,
