@@ -5,21 +5,22 @@ import {
   ArrowRight,
   Clapperboard,
   Film,
-  Sparkles,
 } from "lucide-react";
-import { getProject, renderClip, getVideoUrl, setProjectCaptionStyle } from "../lib/api";
+import { getProject, addJob, getVideoUrl, setProjectCaptionStyle } from "../lib/api";
 import { useProjectStore } from "../stores/projectStore";
 import HighlightCard from "../components/HighlightCard";
 import VideoPreview from "../components/VideoPreview";
 import RenderProgressDialog from "../components/RenderProgressDialog";
-import ErrorAlert from "../components/ErrorAlert";
+import { useToastStore } from "../stores/toastStore";
+import { formatError } from "../lib/api/errors";
+import Skeleton from "../components/Skeleton";
 import CaptionStyleEditor from "../components/CaptionStyleEditor";
 import type { Highlight, CaptionStyle } from "../types";
 
 export default function ClipReview() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { currentProject, setCurrentProject, progress, setProgress, logEntries, clearLog } = useProjectStore();
+  const { currentProject, setCurrentProject, progress, logEntries, clearLog } = useProjectStore();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [modes, setModes] = useState<Record<number, "Fast" | "Accurate">>({});
   const [captionEnabled, setCaptionEnabled] = useState<Record<number, boolean>>({});
@@ -27,15 +28,21 @@ export default function ClipReview() {
   const [previewClip, setPreviewClip] = useState<{ src: string; title: string; startTime: number; endTime: number } | null>(null);
   const [rendering, setRendering] = useState(false);
   const [renderDialogOpen, setRenderDialogOpen] = useState(false);
-  const [renderedCount, setRenderedCount] = useState(0);
-  const [error, setError] = useState<unknown>(null);
+  const [completedCount, setCompletedCount] = useState(0);
+  const addToast = useToastStore((s) => s.addToast);
+
+  useEffect(() => {
+    if (progress?.stage === "render" && progress.progress >= 1.0) {
+      setCompletedCount((prev) => prev + 1);
+    }
+  }, [progress]);
 
   useEffect(() => {
     if (id) {
       getProject(id).then((p) => {
         setCurrentProject(p);
         setCaptionStyle(p.caption_style);
-      }).catch((e) => setError(e));
+      }).catch((e) => addToast(formatError(e), "error"));
     }
   }, [id]);
 
@@ -62,9 +69,17 @@ export default function ClipReview() {
     setModes((prev) => ({ ...prev, [idx]: mode }));
   }, []);
 
+  const setAllModes = useCallback((mode: "Fast" | "Accurate") => {
+    setModes(Object.fromEntries(highlights.map((_, i) => [i, mode])));
+  }, [highlights]);
+
   const toggleCaption = useCallback((idx: number) => {
     setCaptionEnabled((prev) => ({ ...prev, [idx]: !(prev[idx] ?? true) }));
   }, []);
+
+  const setAllCaptions = useCallback((enabled: boolean) => {
+    setCaptionEnabled(Object.fromEntries(highlights.map((_, i) => [i, enabled])));
+  }, [highlights]);
 
   const handleCaptionStyleChange = useCallback(async (style: CaptionStyle) => {
     setCaptionStyle(style);
@@ -81,27 +96,17 @@ export default function ClipReview() {
     if (!id || selected.size === 0) return;
     setRendering(true);
     setRenderDialogOpen(true);
-    setError(null);
-    setRenderedCount(0);
+    setCompletedCount(0);
     clearLog();
     try {
       let count = 0;
       for (const idx of selected) {
-        const mode = modes[idx] || "Fast";
-        await renderClip({
-          project_id: id,
-          clip_index: idx,
-          mode,
-          caption_enabled: captionEnabled[idx] ?? true,
-        });
+        await addJob(id, "render", idx);
         count++;
-        setRenderedCount(count);
       }
-      const updated = await getProject(id);
-      setCurrentProject(updated);
-      setProgress(null);
+      addToast(`${count} render job${count > 1 ? "s" : ""} queued`, "success");
     } catch (err) {
-      setError(err);
+      addToast(formatError(err), "error");
     } finally {
       setRendering(false);
     }
@@ -109,44 +114,48 @@ export default function ClipReview() {
 
   if (!currentProject) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-zinc-500">Loading...</p>
+      <div className="max-w-5xl mx-auto space-y-8">
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-3">
+            <Skeleton.Box className="h-4 w-24" />
+            <Skeleton.Box className="h-6 w-36" />
+            <Skeleton.Box className="h-4 w-52" />
+          </div>
+          <Skeleton.Box className="h-7 w-28 rounded-lg mt-7" />
+        </div>
+        <Skeleton.Box className="h-28 rounded-xl" />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton.Box key={i} className="h-48 rounded-xl" />
+          ))}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="max-w-5xl mx-auto space-y-8">
+      <div className="flex items-start justify-between gap-4">
         <div>
           <button
             onClick={() => navigate(`/project/${id}`)}
-            className="text-xs text-zinc-500 hover:text-zinc-300 flex items-center gap-1 mb-1 transition-colors"
+            className="text-xs text-zinc-500 hover:text-zinc-300 flex items-center gap-1 mb-2 transition-colors"
           >
             <ArrowLeft className="w-3 h-3" />
             Back to project
           </button>
-          <h1 className="text-xl font-bold text-zinc-100 flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-emerald-400" />
-            Review Clips
-          </h1>
-          <p className="text-sm text-zinc-500 mt-0.5">
-            {highlights.length} highlights found — select the ones to render
+          <h1 className="text-xl font-semibold tracking-tight">Review Clips</h1>
+          <p className="text-sm text-zinc-500 mt-1">
+            {highlights.length} highlight{highlights.length !== 1 ? "s" : ""} found &middot; select the ones to render
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={toggleAll}
-            className="text-xs text-zinc-500 hover:text-zinc-300 px-3 py-1.5 rounded-lg border border-zinc-800 hover:border-zinc-700 transition-colors"
-          >
-            {selected.size === highlights.length ? "Deselect All" : "Select All"}
-          </button>
-        </div>
+        <button
+          onClick={toggleAll}
+          className="mt-7 text-xs text-zinc-500 hover:text-zinc-300 px-3 py-1.5 rounded-lg border border-zinc-800 hover:border-zinc-700 transition-colors"
+        >
+          {selected.size === highlights.length ? "Deselect All" : "Select All"}
+        </button>
       </div>
-
-      {!!error && (
-        <ErrorAlert error={error} onDismiss={() => setError(null)} />
-      )}
 
       {captionStyle && (
         <CaptionStyleEditor style={captionStyle} onChange={handleCaptionStyleChange} />
@@ -157,9 +166,9 @@ export default function ClipReview() {
         progress={progress}
         logEntries={logEntries}
         clipCount={selected.size}
-        renderedCount={renderedCount}
+        completedCount={completedCount}
         onClose={() => { setRenderDialogOpen(false); clearLog(); }}
-        onViewOutput={() => { setRenderDialogOpen(false); clearLog(); navigate(`/project/${id}/output`); }}
+        onViewOutput={() => { setRenderDialogOpen(false); clearLog(); navigate(`/outputs?project=${id}`); }}
       />
 
       {highlights.length === 0 ? (
@@ -213,17 +222,49 @@ export default function ClipReview() {
       )}
 
       {selected.size > 0 && (
-        <div className="sticky bottom-6 bg-zinc-900/95 backdrop-blur-sm border border-zinc-700 rounded-xl p-4 flex items-center justify-between shadow-2xl">
-          <div className="flex items-center gap-2 text-sm text-zinc-300">
-            <Film className="w-4 h-4 text-blue-400" />
-            <span>
-              <strong>{selected.size}</strong> clip{selected.size > 1 ? "s" : ""} selected
+        <div className="sticky bottom-6 bg-zinc-900/95 backdrop-blur-sm border border-zinc-700 rounded-xl p-4 flex items-center justify-between shadow-2xl gap-3">
+          <div className="flex items-center gap-3 text-sm text-zinc-300 min-w-0">
+            <Film className="w-4 h-4 text-blue-400 shrink-0" />
+            <span className="whitespace-nowrap shrink-0">
+              <strong>{selected.size}</strong> clip{selected.size > 1 ? "s" : ""}
             </span>
+            <div className="w-px h-5 bg-zinc-700 shrink-0" />
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-zinc-500">Mode:</span>
+                <button
+                  onClick={() => setAllModes("Fast")}
+                  className="text-xs px-2 py-1 rounded bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors"
+                >
+                  Fast
+                </button>
+                <button
+                  onClick={() => setAllModes("Accurate")}
+                  className="text-xs px-2 py-1 rounded bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors"
+                >
+                  Accurate
+                </button>
+              </div>
+            <div className="w-px h-5 bg-zinc-700 shrink-0" />
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-zinc-500">CC:</span>
+              <button
+                onClick={() => setAllCaptions(true)}
+                className="text-xs px-2 py-1 rounded bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors"
+              >
+                All On
+              </button>
+              <button
+                onClick={() => setAllCaptions(false)}
+                className="text-xs px-2 py-1 rounded bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors"
+              >
+                All Off
+              </button>
+            </div>
           </div>
           <button
             onClick={handleRender}
             disabled={rendering}
-            className="bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white rounded-lg px-6 py-2 text-sm font-medium disabled:opacity-50 transition-all flex items-center gap-2"
+            className="bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white rounded-lg px-6 py-2 text-sm font-medium disabled:opacity-50 transition-all flex items-center gap-2 shrink-0"
           >
             {rendering ? (
               "Rendering..."

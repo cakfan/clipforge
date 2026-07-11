@@ -32,3 +32,4 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 zip = "2"
 flate2 = "1"
 tar = "0.4"
+rand = "0.8"

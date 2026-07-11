@@ -31,7 +31,12 @@ pub fn check_version() -> Result<String, String> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    Ok(stdout)
+    let re = Regex::new(r"\d+\.\d+\.\d+").unwrap();
+    let version = re
+        .find(&stdout)
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_else(|| stdout.clone());
+    Ok(version)
 }
 
 pub fn validate_url(url: &str) -> bool {
@@ -269,7 +274,7 @@ pub fn get_subtitles(url: &str, output_dir: &str) -> Result<Option<String>, Stri
         .args([
             "--write-subs",
             "--write-auto-subs",
-            "--sub-langs", "all",
+            "--sub-langs", "en",
             "--skip-download",
             "--sub-format", "vtt",
             "-o", &format!("{}/subtitle", output_dir),
@@ -284,14 +289,23 @@ pub fn get_subtitles(url: &str, output_dir: &str) -> Result<Option<String>, Stri
 
     let dir = std::path::Path::new(output_dir);
     if let Ok(entries) = std::fs::read_dir(dir) {
+        let mut found: Option<String> = None;
         for entry in entries.flatten() {
             let path = entry.path();
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                 if name.starts_with("subtitle.") && name.ends_with(".vtt") {
                     tracing::info!("Found captions: {name}");
-                    return Ok(Some(path.to_string_lossy().to_string()));
+                    if name.contains(".en.") || found.is_none() {
+                        found = Some(path.to_string_lossy().to_string());
+                        if name.contains(".en.") {
+                            break;
+                        }
+                    }
                 }
             }
+        }
+        if let Some(path) = found {
+            return Ok(Some(path));
         }
     }
 

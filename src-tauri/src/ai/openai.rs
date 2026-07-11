@@ -1,5 +1,6 @@
 use super::provider::{AiProvider, Highlight, HighlightRequest, build_highlight_prompt, parse_highlight_json};
 use reqwest::Client;
+use std::time::Duration;
 
 pub struct OpenAIProvider {
     client: Client,
@@ -11,7 +12,10 @@ pub struct OpenAIProvider {
 impl OpenAIProvider {
     pub fn new(api_key: String) -> Self {
         Self {
-            client: Client::new(),
+            client: Client::builder()
+                .timeout(Duration::from_secs(120))
+                .build()
+                .unwrap(),
             api_key,
             model: "gpt-4o-mini".to_string(),
             base_url: "https://api.openai.com/v1".to_string(),

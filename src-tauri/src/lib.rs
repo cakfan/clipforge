@@ -3,9 +3,10 @@ mod sidecar;
 mod ai;
 mod state;
 
+use std::sync::{Mutex, OnceLock};
 use tauri::AppHandle;
 use tauri::Emitter;
-use tokio::sync::mpsc;
+use tauri::Manager;
 
 fn init_tracing() {
     tracing_subscriber::fmt()
@@ -34,8 +35,9 @@ pub fn emit_progress(app: &AppHandle, stage: &str, progress: f64, message: &str)
     });
 }
 
-#[tauri::command]
-fn get_sidecar_versions() -> Result<serde_json::Value, String> {
+static SIDECAR_CACHE: OnceLock<Mutex<Option<serde_json::Value>>> = OnceLock::new();
+
+fn fetch_sidecar_versions_raw() -> Result<serde_json::Value, String> {
     let ffmpeg_version = sidecar::ffmpeg::check_version()
         .unwrap_or_else(|e| format!("Error: {}", e));
     let ytdlp_version = sidecar::ytdlp::check_version()
@@ -50,19 +52,38 @@ fn get_sidecar_versions() -> Result<serde_json::Value, String> {
     }))
 }
 
+#[tauri::command]
+fn get_sidecar_versions() -> Result<serde_json::Value, String> {
+    let cache = SIDECAR_CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = cache.lock().map_err(|_| "Cache lock poisoned".to_string())?;
+    if let Some(ref cached) = *guard {
+        return Ok(cached.clone());
+    }
+    let versions = fetch_sidecar_versions_raw()?;
+    *guard = Some(versions.clone());
+    Ok(versions)
+}
+
+#[tauri::command]
+fn refresh_sidecar_versions() -> Result<serde_json::Value, String> {
+    let cache = SIDECAR_CACHE.get_or_init(|| Mutex::new(None));
+    let versions = fetch_sidecar_versions_raw()?;
+    let mut guard = cache.lock().map_err(|_| "Cache lock poisoned".to_string())?;
+    *guard = Some(versions.clone());
+    Ok(versions)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_tracing();
     tracing::info!("Starting ClipForge");
 
-    let tx = std::sync::Mutex::new(None::<mpsc::Sender<commands::queue_worker::WorkerCommand>>);
-
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .setup(move |_app| {
-            let worker_tx = commands::queue_worker::start_worker(_app.handle().clone());
-            *tx.lock().unwrap() = Some(worker_tx);
+        .setup(move |app| {
+            let worker_tx = commands::queue_worker::start_worker(app.handle().clone());
+            app.manage(commands::queue_worker::WorkerSender(worker_tx));
             tracing::info!("Queue worker started");
             Ok(())
         })
@@ -71,6 +92,7 @@ pub fn run() {
             commands::system::greet,
             commands::system::get_gpu_info,
             get_sidecar_versions,
+            refresh_sidecar_versions,
             commands::download::start_download,
             commands::download::add_local_file,
             commands::download::validate_download_url,
@@ -88,6 +110,7 @@ pub fn run() {
             commands::credentials::save_api_key,
             commands::credentials::get_api_key,
             commands::credentials::has_api_key,
+            commands::credentials::check_all_api_keys,
             commands::credentials::delete_api_key,
             commands::project::list_incomplete_projects,
             commands::project::resume_project,

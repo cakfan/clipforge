@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import {
   Download,
   FileVideo,
-  ListVideo,
   Globe,
   Video,
   Trash2,
@@ -11,18 +10,19 @@ import {
 import {
   getAppInfo,
   getSidecarVersions,
+  getVideoInfo,
   createProject,
   listProjects,
-  getProject,
   deleteProject,
-  startDownload,
-  addLocalFile,
-  getVideoInfo,
+  addJob,
 } from "../lib/api";
 import { useProjectStore } from "../stores/projectStore";
 import StatusBadge from "../components/StatusBadge";
 import ProgressBar from "../components/ProgressBar";
-import ErrorAlert from "../components/ErrorAlert";
+import ConfirmDialog from "../components/ConfirmDialog";
+import Skeleton from "../components/Skeleton";
+import { useToastStore } from "../stores/toastStore";
+import { formatError } from "../lib/api/errors";
 import type { AppInfo, SidecarVersions, Project } from "../types";
 
 export default function Dashboard() {
@@ -33,8 +33,10 @@ export default function Dashboard() {
   const [localPath, setLocalPath] = useState("");
   const [cookiesPath, setCookiesPath] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const { projects, progress, setProjects, setProgress } = useProjectStore();
+  const addToast = useToastStore((s) => s.addToast);
 
   useEffect(() => {
     async function init() {
@@ -47,8 +49,11 @@ export default function Dashboard() {
         setAppInfo(info);
         setSidecarVersions(versions);
         setProjects(projs);
+        setProjects(projs);
       } catch (err) {
-        setError(err);
+        addToast(formatError(err), "error");
+      } finally {
+        setProjectsLoaded(true);
       }
     }
     init();
@@ -65,43 +70,42 @@ export default function Dashboard() {
     }
   }, [progress]);
 
+  function extractTitle(inputUrl: string): string {
+    try {
+      return new URL(inputUrl).hostname.replace("www.", "");
+    } catch {
+      return "YouTube Video";
+    }
+  }
+
   async function handleCreateProject() {
     if (!url.trim()) return;
-    setError(null);
     setLoading(true);
     try {
-      const info = await getVideoInfo(url);
-      const title = (info.title as string) || new URL(url).hostname;
-
-      const project = await createProject(
-        title,
-        url,
-      );
+      const info = await getVideoInfo(url).catch(() => null) as Record<string, unknown> | null;
+      const title = typeof info?.title === "string" ? info.title : extractTitle(url);
+      const project = await createProject(title, url);
       setProjects(await listProjects());
-      await startDownload(project.id, url, cookiesPath || undefined);
-      const updated = await getProject(project.id);
-      useProjectStore.getState().updateProject(updated);
+      await addJob(project.id, "download");
       navigate(`/project/${project.id}`);
     } catch (err) {
-      setError(err);
+      addToast(formatError(err), "error");
       setLoading(false);
     }
   }
 
-  async function handleDeleteProject(e: React.MouseEvent, projectId: string) {
-    e.stopPropagation();
-    if (!window.confirm("Delete this project? This cannot be undone.")) return;
+  async function handleDeleteProject(projectId: string) {
     try {
       await deleteProject(projectId);
       setProjects(await listProjects());
+      addToast("Project deleted", "success");
     } catch (err) {
-      setError(err);
+      addToast(formatError(err), "error");
     }
   }
 
   async function handleAddLocalFile() {
     if (!localPath.trim()) return;
-    setError(null);
     setLoading(true);
     try {
       const project = await createProject(
@@ -110,38 +114,35 @@ export default function Dashboard() {
         localPath,
       );
       setProjects(await listProjects());
-      await addLocalFile(project.id, localPath);
-      const updated = await getProject(project.id);
-      useProjectStore.getState().updateProject(updated);
+      await addJob(project.id, "download");
       navigate(`/project/${project.id}`);
     } catch (err) {
-      setError(err);
+      addToast(formatError(err), "error");
       setLoading(false);
     }
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto space-y-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <ListVideo className="w-6 h-6 text-blue-400" />
-            Dashboard
-          </h1>
-          {appInfo && (
-            <p className="text-sm text-zinc-500 mt-0.5">
-              v{appInfo.app_version} — Tauri v{appInfo.tauri_version}
+          <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
+          {appInfo ? (
+            <p className="text-sm text-zinc-500 mt-1">
+              v{appInfo.app_version} &middot; Tauri v{appInfo.tauri_version}
             </p>
+          ) : (
+            <Skeleton.Text className="w-44 mt-1.5" />
           )}
         </div>
-        {sidecarVersions && (
-          <div className="text-right text-[10px] text-zinc-600 space-y-0.5">
+        {sidecarVersions ? (
+          <div className="text-right text-[10px] text-zinc-600 space-y-0.5 leading-relaxed">
             <p>
               FFmpeg:{" "}
               {sidecarVersions.ffmpeg.startsWith("Error") ? (
                 <span className="text-red-400">unavailable</span>
               ) : (
-                <span className="text-emerald-400">{sidecarVersions.ffmpeg.split(" ")[1] || "ok"}</span>
+                <span className="text-emerald-400">{sidecarVersions.ffmpeg}</span>
               )}
             </p>
             <p>
@@ -149,7 +150,7 @@ export default function Dashboard() {
               {sidecarVersions["yt-dlp"].startsWith("Error") ? (
                 <span className="text-red-400">unavailable</span>
               ) : (
-                <span className="text-emerald-400">{sidecarVersions["yt-dlp"].split(" ")[1] || "ok"}</span>
+                <span className="text-emerald-400">{sidecarVersions["yt-dlp"]}</span>
               )}
             </p>
             <p>
@@ -157,37 +158,44 @@ export default function Dashboard() {
               {sidecarVersions.whisper.startsWith("Error") ? (
                 <span className="text-red-400">unavailable</span>
               ) : (
-                <span className="text-emerald-400">{sidecarVersions.whisper.split(" ")[1] || "ok"}</span>
+                <span className="text-emerald-400">{sidecarVersions.whisper}</span>
               )}
             </p>
+          </div>
+        ) : (
+          <div className="text-right space-y-1.5">
+            <Skeleton.Text className="w-28 ml-auto" />
+            <Skeleton.Text className="w-24 ml-auto" />
+            <Skeleton.Text className="w-32 ml-auto" />
           </div>
         )}
       </div>
 
-      {!!error && (
-        <ErrorAlert error={error} onDismiss={() => setError(null)} />
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-zinc-900 rounded-xl p-5 border border-zinc-800 space-y-3">
-          <div className="flex items-center gap-2 text-zinc-400">
-            <Video className="w-4 h-4 text-red-400" />
-            <h2 className="text-sm font-medium uppercase tracking-wide">Download from URL</h2>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div className="bg-zinc-900/60 rounded-xl p-5 border border-zinc-800 space-y-4 hover:border-zinc-700/50 transition-all duration-150">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
+              <Video className="w-4 h-4 text-red-400" />
+            </div>
+            <div>
+              <h2 className="text-sm font-medium text-zinc-200">Download from URL</h2>
+              <p className="text-[11px] text-zinc-500">YouTube or any video URL</p>
+            </div>
           </div>
           <input
-            className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
+            className="w-full bg-zinc-800/80 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
             placeholder="YouTube URL..."
             value={url}
             onChange={(e) => setUrl(e.target.value)}
           />
           <input
-            className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
-            placeholder="Cookies file (optional)"
+            className="w-full bg-zinc-800/80 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
+            placeholder="Cookies file path (optional)"
             value={cookiesPath}
             onChange={(e) => setCookiesPath(e.target.value)}
           />
           <button
-            className="w-full bg-red-600 hover:bg-red-500 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+            className="w-full bg-red-600 hover:bg-red-500 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 active:scale-[0.98]"
             disabled={!url.trim() || loading}
             onClick={handleCreateProject}
           >
@@ -196,19 +204,24 @@ export default function Dashboard() {
           </button>
         </div>
 
-        <div className="bg-zinc-900 rounded-xl p-5 border border-zinc-800 space-y-3">
-          <div className="flex items-center gap-2 text-zinc-400">
-            <FileVideo className="w-4 h-4 text-purple-400" />
-            <h2 className="text-sm font-medium uppercase tracking-wide">Local File</h2>
+        <div className="bg-zinc-900/60 rounded-xl p-5 border border-zinc-800 space-y-4 hover:border-zinc-700/50 transition-all duration-150">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center">
+              <FileVideo className="w-4 h-4 text-purple-400" />
+            </div>
+            <div>
+              <h2 className="text-sm font-medium text-zinc-200">Local File</h2>
+              <p className="text-[11px] text-zinc-500">Import a video from disk</p>
+            </div>
           </div>
           <input
-            className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition-all"
+            className="w-full bg-zinc-800/80 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
             placeholder="Path to local video..."
             value={localPath}
             onChange={(e) => setLocalPath(e.target.value)}
           />
           <button
-            className="w-full bg-purple-600 hover:bg-purple-500 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+            className="w-full bg-purple-600 hover:bg-purple-500 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 active:scale-[0.98]"
             disabled={!localPath.trim() || loading}
             onClick={handleAddLocalFile}
           >
@@ -220,56 +233,91 @@ export default function Dashboard() {
 
       {progress && <ProgressBar {...progress} />}
 
-      {projects.length > 0 && (
-        <div className="bg-zinc-900 rounded-xl border border-zinc-800">
-          <div className="px-5 py-3 border-b border-zinc-800">
-            <h2 className="text-sm font-medium text-zinc-400 uppercase tracking-wide">
-              Projects ({projects.length})
+      {(projects.length > 0 || !projectsLoaded) ? (
+        <div>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-medium text-zinc-400">
+              Projects{" "}
+              {projectsLoaded ? (
+                <span className="text-zinc-600">({projects.length})</span>
+              ) : (
+                <Skeleton.Box className="w-12 h-3.5 inline-block align-middle ml-1" />
+              )}
             </h2>
           </div>
-          <div className="divide-y divide-zinc-800">
-            {projects.map((p: Project) => (
-              <div
-                key={p.id}
-                className="flex items-center justify-between px-5 py-3 cursor-pointer hover:bg-zinc-800/50 transition-colors"
-                onClick={() => navigate(`/project/${p.id}`)}
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-zinc-200 truncate">{p.name}</p>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    {new Date(p.created_at).toLocaleDateString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 ml-3">
-                  {p.highlights && p.highlights.length > 0 && (
-                    <span className="text-xs text-zinc-500">
-                      {p.highlights.length} clips
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {projectsLoaded
+              ? projects.map((p: Project) => {
+                  const ss: string = typeof p.status === "string" ? p.status : ("Error" in p.status ? "Error" : "InProgress");
+                  const statusColor =
+                    ss === "Ready" || ss === "Rendered"
+                      ? "border-emerald-500/30 bg-emerald-500/5"
+                      : ss === "Error"
+                        ? "border-red-500/30 bg-red-500/5"
+                        : ss === "Downloading" || ss === "Transcribing" || ss === "Analyzing" || ss === "Rendering"
+                          ? "border-blue-500/30 bg-blue-500/5"
+                          : "border-zinc-800 bg-zinc-900/60";
+                  return (
+                <div
+                  key={p.id}
+                  className={`group rounded-xl border p-4 cursor-pointer transition-all duration-150 hover:border-zinc-700 hover:shadow-lg ${statusColor}`}
+                  onClick={() => navigate(`/project/${p.id}`)}
+                >
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <p className="text-sm font-medium text-zinc-200 truncate flex-1">{p.name}</p>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setDeleteConfirm(p.id); }}
+                      className="p-1 text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-red-900/20 rounded transition-all"
+                      title="Delete project"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-zinc-500">
+                      {new Date(p.created_at).toLocaleDateString(undefined, {
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
                     </span>
-                  )}
-                  <StatusBadge status={p.status} />
-                  <button
-                    onClick={(e) => handleDeleteProject(e, p.id)}
-                    className="p-1.5 text-zinc-600 hover:text-red-400 hover:bg-red-900/20 rounded transition-colors"
-                    title="Delete project"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                    <div className="flex items-center gap-2">
+                      {p.highlights && p.highlights.length > 0 && (
+                        <span className="text-[10px] text-zinc-500">
+                          {p.highlights.length} clip{p.highlights.length > 1 ? "s" : ""}
+                        </span>
+                      )}
+                      <StatusBadge status={p.status} />
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })
+              : [1, 2, 3].map((i) => (
+                <Skeleton.Box key={i} className="h-28 rounded-xl" />
+              ))}
           </div>
         </div>
-      )}
+      ) : null}
 
-      {projects.length === 0 && !loading && (
-        <div className="flex flex-col items-center justify-center py-16 text-center">
+      <ConfirmDialog
+        open={!!deleteConfirm}
+        title="Delete Project"
+        message="Delete this project? This cannot be undone."
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={() => {
+          if (deleteConfirm) handleDeleteProject(deleteConfirm);
+          setDeleteConfirm(null);
+        }}
+        onCancel={() => setDeleteConfirm(null)}
+      />
+
+      {projects.length === 0 && projectsLoaded && (
+        <div className="flex flex-col items-center justify-center py-20 text-center">
           <FilmIcon className="w-12 h-12 text-zinc-700 mb-4" />
-          <h3 className="text-lg font-medium text-zinc-400 mb-1">No projects yet</h3>
+          <h3 className="text-base font-medium text-zinc-400 mb-1">No projects yet</h3>
           <p className="text-sm text-zinc-600 max-w-sm">
             Enter a YouTube URL or select a local video file above to get started.
           </p>

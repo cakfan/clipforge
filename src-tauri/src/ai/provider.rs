@@ -97,7 +97,7 @@ pub trait AiProvider: Send + Sync {
     fn name(&self) -> &'static str;
 }
 
-const MAX_TRANSCRIPT_CHARS: usize = 50_000;
+const MAX_TRANSCRIPT_CHARS: usize = 15_000;
 
 fn format_segment(s: &TranscriptSegment) -> String {
     let start_min = (s.start / 60.0) as u64;
@@ -105,7 +105,7 @@ fn format_segment(s: &TranscriptSegment) -> String {
     let end_min = (s.end / 60.0) as u64;
     let end_sec = (s.end % 60.0) as u64;
     format!(
-        "[{:02}:{:02} - {:02}:{:02}] {}",
+        "[{:02}:{:02}-{:02}:{:02}] {}",
         start_min, start_sec, end_min, end_sec, s.text
     )
 }
@@ -116,7 +116,7 @@ fn truncate_transcript(segments: &[TranscriptSegment]) -> String {
     for s in segments {
         let line = format_segment(s);
         if char_count + line.len() > MAX_TRANSCRIPT_CHARS && char_count > 0 {
-            result.push_str("\n(Transcript truncated — showing first portion)");
+            result.push_str("\n...[truncated]");
             break;
         }
         if char_count > 0 {
@@ -135,31 +135,12 @@ pub fn build_highlight_prompt(request: &HighlightRequest) -> String {
     let lang = detect_language(&all_text);
 
     format!(
-        r#"You are an expert video editor analyzing a transcript to find the most engaging moments for short-form vertical video clips (TikTok/Reels/Shorts).
+        r#"Find top {1} viral moments ({2:.0}-{3:.0}s each) from transcript below. Skip first 60s. Score 0-10 by engagement. One-sentence reason. Respond in {4}.
 
-Transcript:
 {0}
 
-The transcript language is {4}.
-
-Rules:
-- Find the top {1} most interesting, engaging, or important moments.
-- Each clip must be between {2:.0} and {3:.0} seconds long.
-- Avoid the intro/opening of the video — skip the first 60 seconds.
-- Prioritize moments with: strong opinions, storytelling, humor, surprising facts, emotional peaks, or actionable advice.
-- Score each clip from 0.0 to 10.0 based on how viral/engaging it would be.
-- Provide a brief reason why this moment would make a good clip.
-- CRITICAL: Your entire response including reasons MUST be in {4}. Do NOT output in English if the transcript is in another language.
-
-Respond with ONLY a JSON array (no markdown, no explanation):
-[
-  {{
-    "start": <start_time_in_seconds>,
-    "end": <end_time_in_seconds>,
-    "score": <0.0-10.0>,
-    "reason": "<brief reason>"
-  }}
-]"#,
+Return ONLY this JSON array:
+[{{"start":<s>,"end":<e>,"score":<0-10>,"reason":"..."}}]"#,
         transcript_text,
         request.num_suggestions,
         request.min_clip_duration,

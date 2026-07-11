@@ -13,14 +13,14 @@ import {
   Lock,
   X,
   RefreshCw,
+  Rocket,
 } from "lucide-react";
 import {
   getProject,
-  transcribeWithWhisper,
-  analyzeHighlights,
+  addJob,
   listModels,
   saveApiKey,
-  hasApiKey,
+  checkAllApiKeys,
   deleteApiKey,
   getVideoUrl,
 } from "../lib/api";
@@ -30,7 +30,9 @@ import ProgressLog from "../components/ProgressLog";
 import type { LogEntry } from "../components/ProgressLog";
 import StatusBadge from "../components/StatusBadge";
 import EmptyState from "../components/EmptyState";
-import ErrorAlert from "../components/ErrorAlert";
+import Skeleton from "../components/Skeleton";
+import { useToastStore } from "../stores/toastStore";
+import { formatError } from "../lib/api/errors";
 import type { Highlight } from "../types";
 
 const STEPS = [
@@ -54,9 +56,10 @@ export default function ProjectView() {
   const [providerKey, setProviderKey] = useState("");
   const [providerSaved, setProviderSaved] = useState<Record<string, boolean>>({});
   const [selectedProvider, setSelectedProvider] = useState("openai");
-  const [transcriptOpen, setTranscriptOpen] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const [transcriptOpen, setTranscriptOpen] = useState(true);
+  const [aiOpen, setAiOpen] = useState(true);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const addToast = useToastStore((s) => s.addToast);
   const [models, setModels] = useState<Record<string, Array<{ id: string; is_free: boolean }>>>({});
   const [selectedModel, setSelectedModel] = useState<Record<string, string>>({});
   const [modelsLoading, setModelsLoading] = useState<Record<string, boolean>>({});
@@ -87,16 +90,24 @@ export default function ProjectView() {
 
   useEffect(() => {
     if (id) {
-      getProject(id).then(setCurrentProject).catch((e) => setError(e));
+      getProject(id).then(setCurrentProject).catch((e) => addToast(formatError(e), "error"));
     }
   }, [id]);
 
   useEffect(() => {
+    if (!id) return;
+    if (!progress) return;
+    if (progress.progress >= 1.0 || progress.progress === 0.0) {
+      const timer = setTimeout(() => {
+        getProject(id).then(setCurrentProject).catch(() => {});
+      }, progress.progress >= 1.0 ? 500 : 200);
+      return () => clearTimeout(timer);
+    }
+  }, [progress?.progress, progress?.stage, id]);
+
+  useEffect(() => {
     async function checkKeys() {
-      const saved: Record<string, boolean> = {};
-      for (const p of ["openai", "gemini", "openrouter"]) {
-        saved[p] = await hasApiKey(p).catch(() => false);
-      }
+      const saved: Record<string, boolean> = await checkAllApiKeys().catch(() => ({} as Record<string, boolean>));
       setProviderSaved(saved);
       if (saved.openai) setSelectedProvider("openai");
       else if (saved.gemini) setSelectedProvider("gemini");
@@ -145,15 +156,13 @@ export default function ProjectView() {
   const hasTranscript = currentProject?.transcript && currentProject.transcript.segments.length > 0;
   const hasHighlights = currentProject?.highlights && currentProject.highlights.length > 0;
 
-  async function handleTranscribe(skipVtt?: boolean) {
+  async function handleTranscribe() {
     if (!id) return;
-    setError(null);
     try {
-      await transcribeWithWhisper(id, undefined, undefined, skipVtt);
-      const updated = await getProject(id);
-      setCurrentProject(updated);
+      await addJob(id, "transcribe");
+      addToast("Transcribe job queued", "success");
     } catch (err) {
-      setError(err);
+      addToast(formatError(err), "error");
     }
   }
 
@@ -161,19 +170,16 @@ export default function ProjectView() {
     if (!id || isAnalyzing) return;
     if (!providerSaved[selectedProvider] && !providerKey.trim()) return;
     setIsAnalyzing(true);
-    setError(null);
     try {
       if (!providerSaved[selectedProvider] && providerKey.trim()) {
         await saveApiKey(selectedProvider, providerKey);
         setProviderSaved((prev) => ({ ...prev, [selectedProvider]: true }));
         setProviderKey("");
       }
-      const model = selectedModel[selectedProvider];
-      await analyzeHighlights(id, { provider: selectedProvider, model: model || undefined });
-      const updated = await getProject(id);
-      setCurrentProject(updated);
+      await addJob(id, "analyze", undefined, selectedProvider);
+      addToast("Analysis job queued", "success");
     } catch (err) {
-      setError(err);
+      addToast(formatError(err), "error");
     } finally {
       setIsAnalyzing(false);
     }
@@ -185,24 +191,39 @@ export default function ProjectView() {
       setProviderSaved((prev) => ({ ...prev, [provider]: false }));
       setProviderKey("");
     } catch (e) {
-      setError(e);
+      addToast(formatError(e), "error");
     }
   }
 
   if (!currentProject) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-zinc-500">Loading project...</p>
+      <div className="max-w-4xl mx-auto space-y-8">
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-2 flex-1">
+            <Skeleton.Box className="h-6 w-64" />
+            <Skeleton.Box className="h-4 w-40" />
+          </div>
+          <Skeleton.Box className="h-8 w-32 rounded-lg shrink-0 mt-1" />
+        </div>
+        <div className="flex items-center gap-3">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="flex items-center gap-3">
+              {i > 1 && <Skeleton.Box className="w-6 h-px" />}
+              <Skeleton.Box className="h-7 w-24 rounded-md" />
+            </div>
+          ))}
+        </div>
+        <Skeleton.Box className="h-64 rounded-xl" />
       </div>
     );
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-zinc-100">{currentProject.name}</h1>
-          <div className="flex items-center gap-2 mt-1">
+      <div className="max-w-4xl mx-auto space-y-8">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xl font-semibold tracking-tight truncate">{currentProject.name}</h1>
+          <div className="flex items-center gap-2 mt-1.5">
             <StatusBadge status={currentProject.status} />
             {currentProject.source_url && (
               <span className="text-xs text-zinc-500 truncate max-w-[300px]">
@@ -211,33 +232,61 @@ export default function ProjectView() {
             )}
           </div>
         </div>
+        {!hasTranscript && !hasHighlights && statusStr !== "Pending" && statusStr !== "Downloading" && statusStr !== "Transcribing" && (
+          <button
+            onClick={async () => {
+              if (!id) return;
+              try {
+                if (!hasTranscript) {
+                  await addJob(id, "transcribe");
+                }
+                if (!hasHighlights) {
+                  if (!providerSaved[selectedProvider] && !providerKey.trim()) {
+                    addToast("Save an API key first to run AI analysis.", "error");
+                    return;
+                  }
+                  if (!providerSaved[selectedProvider] && providerKey.trim()) {
+                    await saveApiKey(selectedProvider, providerKey);
+                    setProviderSaved((prev) => ({ ...prev, [selectedProvider]: true }));
+                    setProviderKey("");
+                  }
+                  await addJob(id, "analyze", undefined, selectedProvider);
+                }
+                addToast("Pipeline jobs queued", "success");
+              } catch (err) {
+                addToast(formatError(err), "error");
+              }
+            }}
+            disabled={isAnalyzing}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-gradient-to-r from-blue-600 to-cyan-500 text-white hover:from-blue-500 hover:to-cyan-400 disabled:opacity-50 transition-all shrink-0"
+          >
+            <Rocket className="w-3.5 h-3.5" />
+            Full Pipeline
+          </button>
+        )}
       </div>
 
-      {!!error && (
-        <ErrorAlert error={error} onDismiss={() => setError(null)} />
-      )}
-
-      <div className="flex items-center gap-2 text-xs">
+      <div className="flex items-center gap-3">
         {STEPS.map((step, i) => {
           const stepIdx = stepOrder.indexOf(step.key.charAt(0).toUpperCase() + step.key.slice(1));
           const completed = currentStepIndex > stepIdx;
           const active = currentStepIndex === stepIdx;
           return (
-            <div key={step.key} className="flex items-center gap-2">
-              {i > 0 && <div className="w-4 h-px bg-zinc-700" />}
+            <div key={step.key} className="flex items-center gap-3">
+              {i > 0 && <div className="w-6 h-px bg-zinc-800" />}
               <div
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-all duration-150 ${
                   completed
-                    ? "bg-emerald-600/20 text-emerald-400"
+                    ? "bg-emerald-600/15 text-emerald-400"
                     : active
-                      ? "bg-blue-600/20 text-blue-400"
-                      : "bg-zinc-800 text-zinc-500"
+                      ? "bg-blue-600/15 text-blue-400 ring-1 ring-blue-500/30"
+                      : "bg-zinc-800/50 text-zinc-500"
                 }`}
               >
                 {completed ? (
-                  <CheckCircle2 className="w-3 h-3" />
+                  <CheckCircle2 className="w-3.5 h-3.5" />
                 ) : (
-                  <step.icon className="w-3 h-3" />
+                  <step.icon className="w-3.5 h-3.5" />
                 )}
                 {step.label}
               </div>
@@ -323,7 +372,10 @@ export default function ProjectView() {
 
       {hasTranscript && (
         <div className="bg-zinc-900 rounded-xl border border-zinc-800">
-          <div className="w-full flex items-center justify-between px-5 py-3 text-sm">
+          <button
+            onClick={() => setTranscriptOpen(!transcriptOpen)}
+            className="w-full flex items-center justify-between px-5 py-3 text-sm hover:bg-zinc-800/30 transition-colors"
+          >
             <span className="flex items-center gap-2 text-zinc-400">
               <FileText className="w-4 h-4 text-amber-400" />
               <span className="font-medium uppercase tracking-wide">Transcript</span>
@@ -337,25 +389,20 @@ export default function ProjectView() {
             </span>
             <span className="flex items-center gap-2">
               <button
-                onClick={(e) => { e.stopPropagation(); handleTranscribe(true); }}
+                onClick={(e) => { e.stopPropagation(); handleTranscribe(); }}
                 disabled={progress?.stage === "transcribe"}
                 className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg border border-amber-700/50 text-amber-400 hover:bg-amber-500/10 hover:border-amber-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <RefreshCw className={`w-3 h-3 ${progress?.stage === "transcribe" ? "animate-spin" : ""}`} />
                 {progress?.stage === "transcribe" ? "Transcribing..." : "Re-transcribe"}
               </button>
-              <button
-                onClick={() => setTranscriptOpen(!transcriptOpen)}
-                className="p-0.5"
-              >
-                {transcriptOpen ? (
-                  <ChevronUp className="w-4 h-4 text-zinc-500" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-zinc-500" />
-                )}
-              </button>
+              {transcriptOpen ? (
+                <ChevronUp className="w-4 h-4 text-zinc-500" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-zinc-500" />
+              )}
             </span>
-          </div>
+          </button>
           {transcriptOpen && (
             <div className="px-5 pb-3 max-h-48 overflow-y-auto space-y-1 text-sm text-zinc-300">
               {currentProject!.transcript!.segments.map((seg, i) => (
@@ -372,17 +419,34 @@ export default function ProjectView() {
       )}
 
       {(statusStr === "Transcribed" || statusStr === "Transcribing" || hasTranscript) && (
-        <div className="bg-zinc-900 rounded-xl p-5 border border-zinc-800 space-y-3">
-          <div className="flex items-center gap-2 text-zinc-400">
-            <Brain className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-sm font-medium uppercase tracking-wide">AI Highlight Detection</h2>
-          </div>
+        <div className="bg-zinc-900 rounded-xl border border-zinc-800">
+          <button
+            onClick={() => setAiOpen(!aiOpen)}
+            className="w-full flex items-center justify-between px-5 py-3 text-sm hover:bg-zinc-800/30 transition-colors"
+          >
+            <span className="flex items-center gap-2 text-zinc-400">
+              <Brain className="w-4 h-4 text-emerald-400" />
+              <span className="font-medium uppercase tracking-wide">AI Highlight Detection</span>
+              {hasHighlights && (
+                <span className="text-xs text-emerald-400 font-medium">({currentProject!.highlights!.length} highlights)</span>
+              )}
+            </span>
+            <span className="flex items-center gap-2">
+              {aiOpen ? (
+                <ChevronUp className="w-4 h-4 text-zinc-500" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-zinc-500" />
+              )}
+            </span>
+          </button>
+          {aiOpen && (
+            <div className="px-5 pb-5 space-y-3">
           <p className="text-xs text-zinc-500">
             Analyze transcript to find the most engaging moments for clips
           </p>
 
           <div className="flex gap-2 flex-wrap">
-            {["openai", "gemini", "openrouter"].map((p) => (
+            {["openai", "gemini", "openrouter", "groq"].map((p) => (
               <button
                 key={p}
                 onClick={() => setSelectedProvider(p)}
@@ -392,7 +456,7 @@ export default function ProjectView() {
                     : "bg-zinc-800 text-zinc-400 border border-zinc-700 hover:border-zinc-600"
                 }`}
               >
-                {p === "openai" ? "OpenAI" : p === "gemini" ? "Gemini" : "OpenRouter"}
+                {p === "openai" ? "OpenAI" : p === "gemini" ? "Gemini" : p === "groq" ? "Groq" : "OpenRouter"}
               </button>
             ))}
           </div>
@@ -401,7 +465,7 @@ export default function ProjectView() {
             <div className="flex items-center justify-between bg-zinc-800/50 rounded-lg px-3 py-2">
               <span className="flex items-center gap-2 text-sm text-zinc-400">
                 <Lock className="w-3.5 h-3.5 text-emerald-400" />
-                {selectedProvider === "openai" ? "OpenAI" : selectedProvider === "gemini" ? "Gemini" : "OpenRouter"} API key saved securely
+                {selectedProvider === "openai" ? "OpenAI" : selectedProvider === "gemini" ? "Gemini" : selectedProvider === "groq" ? "Groq" : "OpenRouter"} API key saved securely
               </span>
               <button
                 onClick={() => handleDeleteKey(selectedProvider)}
@@ -419,7 +483,9 @@ export default function ProjectView() {
                   ? "OpenAI API Key (sk-...)"
                   : selectedProvider === "gemini"
                     ? "Gemini API Key (from Google AI Studio)"
-                    : "OpenRouter API Key (from openrouter.ai/keys)"
+                    : selectedProvider === "groq"
+                      ? "Groq API Key (from console.groq.com/keys)"
+                      : "OpenRouter API Key (from openrouter.ai/keys)"
               }
               value={providerKey}
               onChange={(e) => setProviderKey(e.target.value)}
@@ -463,6 +529,8 @@ export default function ProjectView() {
             <Wand2 className="w-4 h-4" />
             {isAnalyzing ? "Analyzing..." : "Analyze Highlights"}
           </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -509,7 +577,7 @@ export default function ProjectView() {
               Rendered Clips
             </h2>
             <button
-              onClick={() => navigate(`/project/${id}/output`)}
+              onClick={() => navigate(`/outputs?project=${id}`)}
               className="text-xs bg-blue-600 hover:bg-blue-500 text-white rounded-lg px-3 py-1.5 font-medium transition-colors"
             >
               View Output

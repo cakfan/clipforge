@@ -1,4 +1,5 @@
 use crate::sidecar::bin_dir;
+use regex::Regex;
 use std::io::BufRead;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -32,8 +33,15 @@ pub fn check_version() -> Result<String, String> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let version_line = stdout.lines().next().unwrap_or("unknown").to_string();
-    Ok(version_line)
+    let first_line = stdout.lines().next().unwrap_or("unknown");
+    let re_release = Regex::new(r"\d+\.\d+\.\d+").unwrap();
+    let re_git = Regex::new(r"\d{4}-\d{2}-\d{2}").unwrap();
+    let version = re_release
+        .find(first_line)
+        .or_else(|| re_git.find(first_line))
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    Ok(version)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

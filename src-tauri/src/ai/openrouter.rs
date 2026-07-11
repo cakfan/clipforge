@@ -1,4 +1,5 @@
 use super::provider::{AiProvider, Highlight, HighlightRequest, build_highlight_prompt, parse_highlight_json};
+use rand::Rng;
 use reqwest::Client;
 use std::time::Duration;
 
@@ -11,7 +12,10 @@ pub struct OpenRouterProvider {
 impl OpenRouterProvider {
     pub fn new(api_key: String) -> Self {
         Self {
-            client: Client::new(),
+            client: Client::builder()
+                .timeout(Duration::from_secs(120))
+                .build()
+                .unwrap(),
             api_key,
             model: "meta-llama/llama-3.2-3b-instruct:free".to_string(),
         }
@@ -21,15 +25,6 @@ impl OpenRouterProvider {
         self.model = model;
         self
     }
-}
-
-fn parse_retry_after(response: &reqwest::Response) -> u64 {
-    response
-        .headers()
-        .get("Retry-After")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(5)
 }
 
 #[async_trait::async_trait]
@@ -57,7 +52,7 @@ impl AiProvider for OpenRouterProvider {
             "max_tokens": 4000,
         });
 
-        let max_retries = 2;
+        let max_retries = 5;
         let mut attempt = 0;
 
         loop {
@@ -73,10 +68,16 @@ impl AiProvider for OpenRouterProvider {
                 .await
                 .map_err(|e| format!("OpenRouter API request failed: {}", e))?;
 
-            if response.status().is_success() {
-                let data: serde_json::Value = response
-                    .json()
-                    .await
+            let status = response.status();
+            let retry_header = response
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok());
+            let body_bytes = response.bytes().await.unwrap_or_default();
+
+            if status.is_success() {
+                let data: serde_json::Value = serde_json::from_slice(&body_bytes)
                     .map_err(|e| format!("Failed to parse OpenRouter response: {}", e))?;
 
                 if let Some(error) = data["error"].as_object() {
@@ -93,15 +94,26 @@ impl AiProvider for OpenRouterProvider {
                 return Ok(highlights);
             }
 
-            if response.status() == 429 && attempt < max_retries {
-                let retry_after = parse_retry_after(&response);
-                attempt += 1;
-                tokio::time::sleep(Duration::from_secs(retry_after)).await;
-                continue;
+            let retry_after = serde_json::from_slice::<serde_json::Value>(&body_bytes)
+                .ok()
+                .and_then(|v| v["error"]["metadata"]["retry_after_seconds"].as_u64())
+                .or(retry_header)
+                .unwrap_or(5);
+
+            if status == 429 {
+                if attempt < max_retries {
+                    let wait = (retry_after * 2u64.pow(attempt)).min(60);
+                    let jitter = rand::thread_rng().gen_range(0..5);
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_secs(wait + jitter)).await;
+                    continue;
+                }
+
+                let text = String::from_utf8_lossy(&body_bytes).to_string();
+                return Err(format!("OpenRouter free model rate-limited (429). Select a different model or wait and retry.\n{text}"));
             }
 
-            let status = response.status();
-            let text = response.text().await.unwrap_or_default();
+            let text = String::from_utf8_lossy(&body_bytes).to_string();
             return Err(format!("OpenRouter API error ({}): {}", status, text));
         }
     }

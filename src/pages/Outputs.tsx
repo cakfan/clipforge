@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   FileVideo,
   FolderOpen,
@@ -11,7 +11,11 @@ import {
 } from "lucide-react";
 import { listProjects, getVideoUrl, deleteClipRender } from "../lib/api";
 import { useProjectStore } from "../stores/projectStore";
+import { useToastStore } from "../stores/toastStore";
+import { formatError } from "../lib/api/errors";
+import ConfirmDialog from "../components/ConfirmDialog";
 import EmptyState from "../components/EmptyState";
+import Skeleton from "../components/Skeleton";
 import VideoPreview from "../components/VideoPreview";
 import type { ClipConfig } from "../types";
 
@@ -32,10 +36,14 @@ async function openFolder(path: string) {
 
 export default function Outputs() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const projectFilter = searchParams.get("project");
   const projects = useProjectStore((s) => s.projects);
   const setProjects = useProjectStore((s) => s.setProjects);
   const [loading, setLoading] = useState(true);
+  const [deleteTarget, setDeleteTarget] = useState<{ projectId: string; clipIndex: number } | null>(null);
   const [previewClip, setPreviewClip] = useState<{ src: string; title: string; startTime: number; endTime: number } | null>(null);
+  const addToast = useToastStore((s) => s.addToast);
 
   useEffect(() => {
     listProjects()
@@ -46,6 +54,7 @@ export default function Outputs() {
 
   const allClips: ClipWithProject[] = [];
   for (const p of projects) {
+    if (projectFilter && p.id !== projectFilter) continue;
     const clips = p.clips || [];
     for (let i = 0; i < clips.length; i++) {
       if (!clips[i].rendered_path) continue;
@@ -60,8 +69,16 @@ export default function Outputs() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-zinc-500">Loading...</p>
+      <div className="max-w-5xl mx-auto space-y-6">
+        <div className="space-y-1">
+          <Skeleton.Box className="h-6 w-44" />
+          <Skeleton.Box className="h-3.5 w-32" />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <Skeleton.Box key={i} className="h-72 rounded-xl" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -171,7 +188,7 @@ export default function Outputs() {
                     <>
                       <button
                         onClick={() =>
-                          navigate(`/project/${clip.projectId}/output`)
+                          navigate(`/project/${clip.projectId}`)
                         }
                         className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg py-1.5 text-xs font-medium transition-colors flex items-center justify-center gap-1"
                       >
@@ -192,16 +209,7 @@ export default function Outputs() {
                         Show File
                       </button>
                       <button
-                        onClick={async () => {
-                          if (!confirm("Delete this rendered clip?")) return;
-                          try {
-                            await deleteClipRender(clip.projectId, clip.clipIndex);
-                            const updated = await listProjects();
-                            setProjects(updated);
-                          } catch (e) {
-                            console.error("Failed to delete render:", e);
-                          }
-                        }}
+                        onClick={() => setDeleteTarget({ projectId: clip.projectId, clipIndex: clip.clipIndex })}
                         className="bg-zinc-800 hover:bg-red-900/50 text-zinc-400 hover:text-red-400 rounded-lg py-1.5 text-xs font-medium transition-colors flex items-center justify-center gap-1 px-2"
                       >
                         <Trash2 className="w-3 h-3" />
@@ -214,6 +222,27 @@ export default function Outputs() {
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title="Delete Clip"
+        message="Delete this rendered clip? This cannot be undone."
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          try {
+            await deleteClipRender(deleteTarget.projectId, deleteTarget.clipIndex);
+            const updated = await listProjects();
+            setProjects(updated);
+            addToast("Clip deleted", "success");
+          } catch (e) {
+            addToast(formatError(e), "error");
+          }
+          setDeleteTarget(null);
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
 
       {previewClip && (
         <VideoPreview

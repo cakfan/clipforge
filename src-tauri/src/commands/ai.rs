@@ -254,6 +254,10 @@ pub async fn analyze_highlights(
                         AppError::auth(format!("OpenAI API authentication failed: {e}"))
                     } else if e.contains("timeout") || e.contains("timed out") || e.contains("connect") {
                         AppError::network(format!("OpenAI API request failed: {e}"))
+                    } else if e.contains("insufficient_quota") || e.contains("quota exceeded") {
+                        AppError::internal(
+                            "OpenAI API quota exhausted. Add billing at https://platform.openai.com/settings/billing or switch to Gemini/OpenRouter.".to_string()
+                        )
                     } else {
                         AppError::internal(format!("AI analysis failed: {e}"))
                     }
@@ -277,8 +281,7 @@ pub async fn analyze_highlights(
                         AppError::auth(format!("Gemini API authentication failed: {e}"))
                     } else if e.contains("429") || e.contains("quota") || e.contains("RESOURCE_EXHAUSTED") {
                         AppError::internal(format!(
-                            "Gemini API quota exceeded. Free tier allows ~60 requests/min. \
-                             Generate a new key at https://aistudio.google.com/apikey or wait and retry.\n{e}"
+                            "Gemini free tier rate-limited. Wait a moment then retry, or add billing at https://aistudio.google.com/apikey\n{e}"
                         ))
                     } else if e.contains("timeout") || e.contains("timed out") || e.contains("connect") {
                         AppError::network(format!("Gemini API request failed: {e}"))
@@ -309,6 +312,35 @@ pub async fn analyze_highlights(
                         AppError::internal(format!("OpenRouter free model rate-limited (429). Select a non-free model or wait and retry. If the model ID ends with ':free', pick another model without that suffix.\n{e}"))
                     } else if e.contains("timeout") || e.contains("timed out") || e.contains("connect") {
                         AppError::network(format!("OpenRouter API request failed: {e}"))
+                    } else {
+                        AppError::internal(format!("AI analysis failed: {e}"))
+                    }
+                })
+        }
+        "groq" => {
+            let api_key = credentials::get_api_key("groq")
+                .map_err(|e| AppError::auth(e))?;
+
+            let provider = if let Some(ref model) = config.model {
+                OpenAIProvider::new(api_key)
+                    .with_base_url("https://api.groq.com/openai/v1".into())
+                    .with_model(model.clone())
+            } else {
+                OpenAIProvider::new(api_key)
+                    .with_base_url("https://api.groq.com/openai/v1".into())
+                    .with_model("llama-3.3-70b-versatile".into())
+            };
+
+            provider
+                .analyze_highlights(request)
+                .await
+                .map_err(|e| {
+                    if e.contains("401") || e.contains("Incorrect API key") || e.contains("unauthorized") {
+                        AppError::auth(format!("Groq API authentication failed: {e}"))
+                    } else if e.contains("429") || e.contains("quota") || e.contains("rate_limit") {
+                        AppError::internal(format!("Groq free tier rate-limited. Wait a moment then retry.\n{e}"))
+                    } else if e.contains("timeout") || e.contains("timed out") || e.contains("connect") {
+                        AppError::network(format!("Groq API request failed: {e}"))
                     } else {
                         AppError::internal(format!("AI analysis failed: {e}"))
                     }
@@ -473,6 +505,40 @@ pub async fn list_models(provider: String) -> Result<Vec<serde_json::Value>, Str
                     let b_id = b["id"].as_str().unwrap_or("");
                     a_id.cmp(b_id)
                 }
+            });
+            Ok(names)
+        }
+        "groq" => {
+            let resp = client
+                .get("https://api.groq.com/openai/v1/models")
+                .header("Authorization", format!("Bearer {}", api_key))
+                .send()
+                .await
+                .map_err(|e| format!("Groq API request failed: {}", e))?;
+
+            if !resp.status().is_success() {
+                return Err(format!("Groq API error ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
+            }
+
+            let data: serde_json::Value = resp.json().await.map_err(|e| format!("Failed to parse response: {}", e))?;
+            let models = data["data"]
+                .as_array()
+                .ok_or("Invalid response format")?;
+
+            let mut names: Vec<serde_json::Value> = models
+                .iter()
+                .filter_map(|m| {
+                    let id = m["id"].as_str()?;
+                    if id.ends_with("-whisper") || id.ends_with("-tts") || id.contains("embedding") {
+                        return None;
+                    }
+                    Some(serde_json::json!({"id": id, "is_free": true}))
+                })
+                .collect();
+            names.sort_by(|a, b| {
+                let a_id = a["id"].as_str().unwrap_or("");
+                let b_id = b["id"].as_str().unwrap_or("");
+                a_id.cmp(b_id)
             });
             Ok(names)
         }

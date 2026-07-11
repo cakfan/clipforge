@@ -1,6 +1,7 @@
 use crate::state::error::AppError;
 use crate::state::queue::{JobQueue, JobStatus, JobType, QueuedJob};
 use chrono::Utc;
+use tauri::Manager;
 use uuid::Uuid;
 
 #[tauri::command]
@@ -11,9 +12,11 @@ pub fn get_queue() -> Result<Vec<QueuedJob>, AppError> {
 
 #[tauri::command]
 pub fn add_job(
+    app_handle: tauri::AppHandle,
     project_id: String,
     job_type: String,
     clip_index: Option<usize>,
+    ai_provider: Option<String>,
 ) -> Result<QueuedJob, AppError> {
     let mut queue = JobQueue::load().map_err(|e| AppError::internal(e))?;
 
@@ -33,12 +36,18 @@ pub fn add_job(
         status: JobStatus::Pending,
         created_at: now.clone(),
         updated_at: now,
+        ai_provider,
     };
 
     queue.add_job(job.clone());
     queue.save().map_err(|e| AppError::internal(e))?;
 
     tracing::info!("Added job {} ({:?}) to queue", job.id, job.job_type);
+
+    // Notify worker to process next job
+    let sender = app_handle.state::<crate::commands::queue_worker::WorkerSender>();
+    let _ = sender.0.try_send(crate::commands::queue_worker::WorkerCommand::ProcessNext);
+
     Ok(job)
 }
 

@@ -8,7 +8,7 @@ interface RenderProgressDialogProps {
   progress: { stage: string; progress: number; message: string } | null;
   logEntries: LogEntry[];
   clipCount: number;
-  renderedCount: number;
+  completedCount: number;
   onClose: () => void;
   onViewOutput: () => void;
 }
@@ -18,7 +18,7 @@ export default function RenderProgressDialog({
   progress,
   logEntries,
   clipCount,
-  renderedCount,
+  completedCount,
   onClose,
   onViewOutput,
 }: RenderProgressDialogProps) {
@@ -32,11 +32,11 @@ export default function RenderProgressDialog({
 
   if (!open) return null;
 
-  const done = renderedCount >= clipCount && clipCount > 0;
+  const done = completedCount >= clipCount && clipCount > 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="bg-zinc-900 rounded-xl border border-zinc-700 shadow-2xl w-full max-w-lg mx-4 flex flex-col max-h-[80vh]">
+    <div className="fixed bottom-4 right-4 z-50 w-96">
+      <div className="bg-zinc-900 rounded-xl border border-zinc-700 shadow-2xl flex flex-col max-h-[60vh]">
         <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 shrink-0">
           <h3 className="text-sm font-medium text-zinc-200 flex items-center gap-2">
             {done ? (
@@ -58,7 +58,7 @@ export default function RenderProgressDialog({
           {progress && <ProgressBar {...progress} />}
           {!progress && done && (
             <p className="text-sm text-emerald-400">
-              {renderedCount} clip{renderedCount > 1 ? "s" : ""} rendered successfully.
+              {completedCount} clip{completedCount > 1 ? "s" : ""} rendered successfully.
             </p>
           )}
         </div>
@@ -80,7 +80,7 @@ export default function RenderProgressDialog({
             onClick={onClose}
             className="px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 transition-colors"
           >
-            Close
+            {done ? "Dismiss" : "Minimize"}
           </button>
           {done && (
             <button

@@ -287,15 +287,21 @@ fn parse_whisper_segments(json_str: &str) -> Result<Vec<TranscriptSegment>, AppE
 }
 
 fn find_vtt(dir: &Path) -> Option<String> {
+    let mut found: Option<String> = None;
     for entry in std::fs::read_dir(dir).ok()? {
         let path = entry.ok()?.path();
-        if path.extension()? == "vtt"
-            && path.file_stem()?.to_string_lossy().starts_with("subtitle")
-        {
+        let name = path.file_name()?.to_string_lossy().to_string();
+        if !name.ends_with(".vtt") || !name.starts_with("subtitle.") {
+            continue;
+        }
+        if name.contains(".en.") {
             return Some(path.to_string_lossy().to_string());
         }
+        if found.is_none() {
+            found = Some(path.to_string_lossy().to_string());
+        }
     }
-    None
+    found
 }
 
 fn parse_vtt_time(s: &str) -> f64 {

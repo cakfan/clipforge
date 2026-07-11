@@ -1,5 +1,6 @@
 use crate::sidecar::bin_dir;
 use crate::state::clip::WordTimestamp;
+use regex::Regex;
 use std::io::BufRead;
 use std::process::{Command, Stdio};
 
@@ -25,8 +26,13 @@ pub fn check_version() -> Result<String, String> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let version_line = stdout.lines().next().unwrap_or("unknown").to_string();
-    Ok(version_line)
+    let first_line = stdout.lines().next().unwrap_or("unknown");
+    let re = Regex::new(r"\d+\.\d+\.\d+").unwrap();
+    let version = re
+        .find(first_line)
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    Ok(version)
 }
 
 pub fn transcribe(

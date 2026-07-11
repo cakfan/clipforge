@@ -19,11 +19,26 @@ pub async fn start_download(
 
     let mut project = Project::load(&project_id).map_err(AppError::not_found)?;
     project.source_url = Some(url.clone());
+
+    // Fetch video title for project name and filename
+    let video_title = ytdlp::get_video_info(&url)
+        .ok()
+        .and_then(|info| info["title"].as_str().map(|s| s.to_string()))
+        .unwrap_or_else(|| url.clone());
+    let safe_title: String = video_title
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join("_");
+    project.name = safe_title.clone();
+
     project.save_checkpoint(ProjectStatus::InProgress("downloading".into()))
         .map_err(|e| AppError::internal(format!("Failed to save checkpoint: {e}")))?;
 
     let project_dir = project.project_dir();
-    let output_path = project.video_path().to_string_lossy().to_string();
+    let output_template = project_dir.join("%(title)s.%(ext)s").to_string_lossy().to_string();
     let url_clone = url.clone();
     let cookies = cookies_path.clone();
 
@@ -45,7 +60,7 @@ pub async fn start_download(
     let (tx, rx) = mpsc::channel::<ytdlp::DownloadProgress>();
 
     let download_handle = std::thread::spawn(move || {
-        ytdlp::download_video(&url_clone, &output_path, tx, cookies.as_deref())
+        ytdlp::download_video(&url_clone, &output_template, tx, cookies.as_deref())
     });
 
     loop {
@@ -84,8 +99,7 @@ pub async fn start_download(
             AppError::network(format!("Download failed: {e}"))
         })?;
 
-    let video_path = project.video_path();
-    project.source_path = Some(resolve_video_path(&video_path).map_err(|e| {
+    project.source_path = Some(resolve_video_path(&project_dir).map_err(|e| {
         AppError::internal(format!("{e}"))
     })?);
 
@@ -136,24 +150,28 @@ pub async fn start_download(
     Ok(())
 }
 
-fn resolve_video_path(expected: &std::path::Path) -> Result<String, String> {
-    if expected.exists() {
-        return Ok(expected.to_string_lossy().to_string());
+fn resolve_video_path(project_dir: &std::path::Path) -> Result<String, String> {
+    let target = project_dir.join("source.mp4");
+    if target.exists() {
+        return Ok(target.to_string_lossy().to_string());
     }
-    let dir = expected.parent().unwrap_or(std::path::Path::new("."));
-    let stem = expected.file_stem().and_then(|s| s.to_str()).unwrap_or("source");
-    let alt_extensions = ["mp4.webm", "webm", "mkv", "mov", "mp4.mkv"];
-    for ext in &alt_extensions {
-        let candidate = dir.join(format!("{}.{}", stem, ext));
-        if candidate.exists() {
-            std::fs::rename(&candidate, expected)
-                .map_err(|e| format!("Download completed but failed to rename video file: {e}"))?;
-            return Ok(expected.to_string_lossy().to_string());
+    let video_extensions = ["mp4", "webm", "mkv", "mov"];
+    for entry in std::fs::read_dir(project_dir).map_err(|e| format!("Failed to read project dir: {e}"))? {
+        let entry = entry.map_err(|e| format!("Failed to read entry: {e}"))?;
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                if video_extensions.contains(&ext.to_lowercase().as_str()) {
+                    std::fs::rename(&path, &target)
+                        .map_err(|e| format!("Failed to rename video file: {e}"))?;
+                    return Ok(target.to_string_lossy().to_string());
+                }
+            }
         }
     }
     Err(format!(
         "Download completed but no video file found in {}. Check your yt-dlp configuration.",
-        dir.display()
+        project_dir.display()
     ))
 }
 

@@ -6,7 +6,6 @@ import {
   Check,
   Trash2,
   Loader2,
-  ShieldCheck,
   Download,
   Mic,
   FileVideo,
@@ -18,17 +17,21 @@ import {
 import {
   saveApiKey,
   getApiKey,
-  hasApiKey,
+  checkAllApiKeys,
   deleteApiKey,
   getModelInfo,
   downloadModel,
   getSidecarVersions,
+  refreshSidecarVersions,
   installSidecar,
   reinstallSidecar,
   getStorageUsage,
   cleanupTempFiles,
 } from "../lib/api";
+import Skeleton from "../components/Skeleton";
 import { useProjectStore } from "../stores/projectStore";
+import { useToastStore } from "../stores/toastStore";
+import { formatError } from "../lib/api/errors";
 import type { ModelInfo, SidecarVersions, StorageUsage, CleanupResult } from "../types";
 
 interface ProviderInfo {
@@ -68,7 +71,7 @@ const PROVIDERS: ProviderInfo[] = [
   {
     id: "groq",
     name: "Groq (Free)",
-    description: "Free Whisper transcription via Groq LPU inference. whisper-large-v3-turbo, fast & no cost.",
+    description: "Free AI highlight analysis (Llama 3.3 70B) & Whisper transcription via Groq LPU inference. Fast & no cost.",
     docUrl: "https://console.groq.com/keys",
   },
 ];
@@ -78,8 +81,9 @@ export default function Settings() {
   const [saved, setSaved] = useState<Record<string, boolean>>({});
   const [visible, setVisible] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState<Record<string, boolean>>({});
-  const [status, setStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
+  const [pageLoading, setPageLoading] = useState(true);
+  const addToast = useToastStore((s) => s.addToast);
   const [selectedModel, setSelectedModel] = useState("tiny");
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
   const [modelDownloading, setModelDownloading] = useState(false);
@@ -92,17 +96,19 @@ export default function Settings() {
 
   useEffect(() => {
     async function load() {
+      const exists: Record<string, boolean> = await checkAllApiKeys().catch(() => ({} as Record<string, boolean>));
       const results: Record<string, string> = {};
-      const exists: Record<string, boolean> = {};
+      const batch: Promise<void>[] = [];
       for (const p of PROVIDERS) {
-        const has = await hasApiKey(p.id);
-        exists[p.id] = has;
-        if (has) {
-          results[p.id] = (await getApiKey(p.id)) ?? "";
+        if (exists[p.id]) {
+          batch.push(
+            getApiKey(p.id).then((key) => { results[p.id] = key ?? ""; })
+          );
         } else {
           results[p.id] = "";
         }
       }
+      await Promise.all(batch);
       setKeys(results);
       setSaved(exists);
     }
@@ -110,18 +116,26 @@ export default function Settings() {
   }, []);
 
   useEffect(() => {
-    getModelInfo(selectedModel).then(setModelInfo).catch(() => {});
-    getSidecarVersions().then(setSidecarVersions).catch(() => {});
-    getStorageUsage().then(setStorageUsage).catch(() => {});
+    Promise.all([
+      getModelInfo(selectedModel).catch(() => null),
+      getSidecarVersions().catch(() => null),
+      getStorageUsage().catch(() => null),
+    ])
+      .then(([mi, sv, su]) => {
+        if (mi) setModelInfo(mi as ModelInfo);
+        if (sv) setSidecarVersions(sv as SidecarVersions);
+        if (su) setStorageUsage(su as StorageUsage);
+      })
+      .finally(() => setPageLoading(false));
   }, []);
 
   useEffect(() => {
     getModelInfo(selectedModel).then(setModelInfo).catch(() => {});
   }, [selectedModel]);
 
-  const refreshSidecars = useCallback(async () => {
+  const refreshFromCache = useCallback(async () => {
     try {
-      const versions = await getSidecarVersions();
+      const versions = await refreshSidecarVersions();
       setSidecarVersions(versions);
     } catch {
       // ignore
@@ -130,41 +144,38 @@ export default function Settings() {
 
   const handleInstallSidecar = useCallback(async (name: string) => {
     setSidecarInstalling(name);
-    setStatus(null);
     try {
       await installSidecar(name);
-      await refreshSidecars();
-      setStatus({ type: "success", message: `${name} installed successfully.` });
+      await refreshFromCache();
+      addToast(`${name} installed successfully.`, "success");
     } catch (err) {
-      setStatus({ type: "error", message: String(err) });
+      addToast(formatError(err), "error");
     } finally {
       setSidecarInstalling(null);
     }
-  }, [refreshSidecars]);
+  }, [refreshFromCache]);
 
   const handleReinstallSidecar = useCallback(async (name: string) => {
     setSidecarInstalling(name);
-    setStatus(null);
     try {
       await reinstallSidecar(name);
-      await refreshSidecars();
-      setStatus({ type: "success", message: `${name} updated successfully.` });
+      await refreshFromCache();
+      addToast(`${name} updated successfully.`, "success");
     } catch (err) {
-      setStatus({ type: "error", message: String(err) });
+      addToast(formatError(err), "error");
     } finally {
       setSidecarInstalling(null);
     }
-  }, [refreshSidecars]);
+  }, [refreshFromCache]);
 
   const handleDownloadModel = useCallback(async () => {
     setModelDownloading(true);
-    setStatus(null);
     try {
       await downloadModel(selectedModel);
       setModelInfo((prev) => prev ? { ...prev, exists: true } : null);
-      setStatus({ type: "success", message: `${selectedModel} model downloaded successfully.` });
+      addToast(`${selectedModel} model downloaded successfully.`, "success");
     } catch (err) {
-      setStatus({ type: "error", message: String(err) });
+      addToast(formatError(err), "error");
     } finally {
       setModelDownloading(false);
     }
@@ -172,20 +183,19 @@ export default function Settings() {
 
   const handleSave = useCallback(async (providerId: string) => {
     setLoading((prev) => ({ ...prev, [providerId]: true }));
-    setStatus(null);
     try {
       const value = keys[providerId]?.trim() ?? "";
       if (!value) {
-        setStatus({ type: "error", message: "API key cannot be empty." });
+        addToast("API key cannot be empty.", "error");
         setLoading((prev) => ({ ...prev, [providerId]: false }));
         return;
       }
       await saveApiKey(providerId, value);
       setSaved((prev) => ({ ...prev, [providerId]: true }));
       setDirty((prev) => ({ ...prev, [providerId]: false }));
-      setStatus({ type: "success", message: `${providerId.toUpperCase()} API key saved securely.` });
+      addToast(`${providerId.toUpperCase()} API key saved securely.`, "success");
     } catch (err) {
-      setStatus({ type: "error", message: String(err) });
+      addToast(formatError(err), "error");
     } finally {
       setLoading((prev) => ({ ...prev, [providerId]: false }));
     }
@@ -193,15 +203,14 @@ export default function Settings() {
 
   const handleDelete = useCallback(async (providerId: string) => {
     setLoading((prev) => ({ ...prev, [providerId]: true }));
-    setStatus(null);
     try {
       await deleteApiKey(providerId);
       setKeys((prev) => ({ ...prev, [providerId]: "" }));
       setSaved((prev) => ({ ...prev, [providerId]: false }));
       setDirty((prev) => ({ ...prev, [providerId]: false }));
-      setStatus({ type: "success", message: `${providerId.toUpperCase()} API key removed.` });
+      addToast(`${providerId.toUpperCase()} API key removed.`, "success");
     } catch (err) {
-      setStatus({ type: "error", message: String(err) });
+      addToast(formatError(err), "error");
     } finally {
       setLoading((prev) => ({ ...prev, [providerId]: false }));
     }
@@ -209,53 +218,55 @@ export default function Settings() {
 
   const handleCleanup = useCallback(async () => {
     setCleaningUp(true);
-    setStatus(null);
     try {
       const result = await cleanupTempFiles();
       setCleanupResult(result);
-      setStatus({ type: "success", message: `Freed ${result.formatted}` });
+      addToast(`Freed ${result.formatted}`, "success");
       getStorageUsage().then(setStorageUsage).catch(() => {});
     } catch (err) {
-      setStatus({ type: "error", message: String(err) });
+      addToast(formatError(err), "error");
     } finally {
       setCleaningUp(false);
     }
   }, []);
 
+  if (pageLoading) {
+    return (
+      <div className="max-w-2xl mx-auto space-y-8">
+        <div className="space-y-2">
+          <Skeleton.Box className="h-6 w-24" />
+          <Skeleton.Box className="h-3.5 w-96" />
+        </div>
+        <Skeleton.Card />
+        <Skeleton.Card />
+        {[1, 2, 3, 4, 5].map((i) => (
+          <Skeleton.Card key={i} />
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-2xl mx-auto space-y-8">
       <div>
-        <h1 className="text-2xl font-bold text-zinc-100">Settings</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
         <p className="text-sm text-zinc-500 mt-1">
-          Manage your API keys. Keys are stored securely in your OS keychain.
+          Manage API keys and system components. Keys are stored securely in your OS keychain.
         </p>
       </div>
 
-      {status && (
-        <div
-          className={`flex items-center gap-2 px-4 py-3 rounded-lg text-sm ${
-            status.type === "success"
-              ? "bg-emerald-900/30 text-emerald-400 border border-emerald-800/50"
-              : "bg-red-900/30 text-red-400 border border-red-800/50"
-          }`}
-        >
-          {status.type === "success" ? (
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-          ) : (
-            <KeyRound className="w-4 h-4 shrink-0" />
-          )}
-          {status.message}
+      <div className="bg-zinc-900/60 rounded-xl border border-zinc-800 p-5 space-y-5 hover:border-zinc-700/50 transition-all duration-150">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-lg bg-zinc-800 flex items-center justify-center">
+            <Monitor className="w-4 h-4 text-zinc-400" />
+          </div>
+          <div>
+            <h2 className="text-sm font-medium text-zinc-200">System Requirements</h2>
+            <p className="text-[11px] text-zinc-500">
+              ClipForge requires these tools to be installed and available in your system PATH.
+            </p>
+          </div>
         </div>
-      )}
-
-      <div className="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Monitor className="w-5 h-5 text-zinc-400" />
-          <h2 className="text-sm font-semibold text-zinc-200">System Requirements</h2>
-        </div>
-        <p className="text-xs text-zinc-500">
-          ClipForge requires these tools to be installed and available in your system PATH.
-        </p>
         <div className="space-y-2">
           {[
             { key: "ffmpeg" as const, label: "FFmpeg", url: "https://ffmpeg.org/download.html", desc: "Video processing" },
@@ -264,7 +275,7 @@ export default function Settings() {
           ].map((tool) => {
             const raw = sidecarVersions?.[tool.key];
             const ok = raw && !raw.startsWith("Error");
-            const version = ok ? raw.split(" ")[1] || raw.split("\n")[0] || "ok" : "";
+            const version = ok ? raw : "";
             return (
               <div key={tool.key} className="flex items-center justify-between py-1.5">
                 <div className="flex items-center gap-2 min-w-0">
@@ -333,14 +344,18 @@ export default function Settings() {
         </div>
       </div>
 
-      <div className="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Monitor className="w-5 h-5 text-zinc-400" />
-          <h2 className="text-sm font-semibold text-zinc-200">Storage</h2>
+      <div className="bg-zinc-900/60 rounded-xl border border-zinc-800 p-5 space-y-5 hover:border-zinc-700/50 transition-all duration-150">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-lg bg-zinc-800 flex items-center justify-center">
+            <Monitor className="w-4 h-4 text-zinc-400" />
+          </div>
+          <div>
+            <h2 className="text-sm font-medium text-zinc-200">Storage</h2>
+            <p className="text-[11px] text-zinc-500">
+              Disk space used by ClipForge data, models, and project files.
+            </p>
+          </div>
         </div>
-        <p className="text-xs text-zinc-500">
-          Disk space used by ClipForge data, models, and project files.
-        </p>
 
         {storageUsage ? (
           <div className="space-y-2">
@@ -407,12 +422,12 @@ export default function Settings() {
         {PROVIDERS.map((provider) => (
           <div
             key={provider.id}
-            className="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4"
+            className="bg-zinc-900/60 rounded-xl border border-zinc-800 p-5 space-y-4 hover:border-zinc-700/50 transition-all duration-150"
           >
             <div className="flex items-start justify-between">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-zinc-200">{provider.name}</h2>
+                  <h2 className="text-sm font-medium text-zinc-200">{provider.name}</h2>
                   {provider.comingSoon && (
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-500 font-medium uppercase tracking-wider">
                       Coming Soon
@@ -507,16 +522,20 @@ export default function Settings() {
         ))}
       </div>
 
-      <div className="border-t border-zinc-800 pt-8">
-        <div className="flex items-center gap-2 mb-4">
-          <Mic className="w-5 h-5 text-zinc-400" />
-          <h2 className="text-lg font-semibold text-zinc-200">Whisper.cpp Model</h2>
+      <div className="bg-zinc-900/60 rounded-xl border border-zinc-800 p-5 space-y-5 hover:border-zinc-700/50 transition-all duration-150">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-lg bg-zinc-800 flex items-center justify-center">
+            <Mic className="w-4 h-4 text-zinc-400" />
+          </div>
+          <div>
+            <h2 className="text-sm font-medium text-zinc-200">Whisper.cpp Model</h2>
+            <p className="text-[11px] text-zinc-500">
+              Local speech-to-text model for transcription. Runs entirely offline.
+            </p>
+          </div>
         </div>
-        <p className="text-sm text-zinc-500 mb-4">
-          Local speech-to-text model used for transcription. Runs entirely offline — no API key needed.
-        </p>
 
-        <div className="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4">
+        <div className="space-y-4">
           <div className="grid grid-cols-3 gap-2">
             {(["tiny", "base", "small"] as const).map((name) => (
               <button

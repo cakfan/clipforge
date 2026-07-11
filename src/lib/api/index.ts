@@ -33,6 +33,10 @@ export async function getSidecarVersions(): Promise<SidecarVersions> {
   return await invoke<SidecarVersions>("get_sidecar_versions");
 }
 
+export async function refreshSidecarVersions(): Promise<SidecarVersions> {
+  return await invoke<SidecarVersions>("refresh_sidecar_versions");
+}
+
 export async function createProject(
   name: string,
   sourceUrl?: string,
@@ -161,6 +165,10 @@ export async function hasApiKey(provider: string): Promise<boolean> {
   return await invoke<boolean>("has_api_key", { provider });
 }
 
+export async function checkAllApiKeys(): Promise<Record<string, boolean>> {
+  return await invoke<Record<string, boolean>>("check_all_api_keys");
+}
+
 export async function deleteApiKey(provider: string): Promise<void> {
   return await invoke<void>("delete_api_key", { provider });
 }
@@ -184,12 +192,14 @@ export async function getQueue(): Promise<QueuedJob[]> {
 export async function addJob(
   projectId: string,
   jobType: string,
-  clipIndex?: number
+  clipIndex?: number,
+  aiProvider?: string
 ): Promise<QueuedJob> {
   return await invoke<QueuedJob>("add_job", {
     projectId,
     jobType,
     clipIndex: clipIndex ?? null,
+    aiProvider: aiProvider ?? null,
   });
 }
 
