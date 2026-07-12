@@ -30,3 +30,6 @@ src-tauri/gen/
 # Environment
 .env
 .env.local
+
+# Sidecar binaries — downloaded via install system
+src-tauri/binaries/
