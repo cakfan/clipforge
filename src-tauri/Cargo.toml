@@ -1,6 +1,6 @@
 [package]
 name = "clipforge"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 description = "ClipForge - Transform long videos into short clips for TikTok/Reels/Shorts"
 authors = ["CakFan"]
 edition = "2021"
